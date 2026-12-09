@@ -1523,17 +1523,16 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         if (buffer.Length < _chd.Blocksize)
             return ChdError.Chderrinvalidparameter;
 
+        ChdDiagnostics.Clear();
+
         var me = _chd.Map[hunknum];
 
-        if (me.Comptype == CompressionType.Compressionparent)
-            return await ReadParentHunkAsync(me, buffer, cancellationToken).ConfigureAwait(false);
-
-        var dataEntry = me;
-        while (dataEntry is { Comptype: CompressionType.Compressionself })
-            dataEntry = dataEntry.SelfMapEntry;
-
+        var dataEntry = ResolveDataEntry(me);
         if (dataEntry is null)
             return ChdError.Chderrinvaliddata;
+
+        if (dataEntry.Comptype == CompressionType.Compressionparent)
+            return await ReadParentHunkAsync(dataEntry, buffer, cancellationToken).ConfigureAwait(false);
 
         byte[]? compressed = null;
         try
@@ -1552,8 +1551,19 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 }
 
                 compressed = new byte[dataEntry.Length];
-                await ReadDataAtAsync((long)dataEntry.Offset, compressed, cancellationToken)
-                    .ConfigureAwait(false);
+                try
+                {
+                    await ReadDataAtAsync((long)dataEntry.Offset, compressed, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    ChdDiagnostics.SetDetail(
+                        $"I/O error reading compressed hunk data at offset 0x{dataEntry.Offset:X}: {ex.Message}"
+                    );
+                    Log.LogWarning(ex, "Failed to read compressed data for hunk {HunkNumber}", hunknum);
+                    return ChdError.Chderrreaderror;
+                }
             }
 
             // Decompression is CPU-bound. A per-call codec state keeps the async path safe even
@@ -1561,7 +1571,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
             // threads, so a shared or thread-local state would race).
             using var codec = new ChdCodecState();
             var rbErr = ChdBlockRead.ReadBlock(
-                me,
+                dataEntry,
                 new ArrayPool(_chd.Blocksize),
                 _chd.ChdReader,
                 codec,
@@ -2613,6 +2623,8 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         if (buffer.Length < _chd.Blocksize)
             return ChdError.Chderrinvalidparameter;
 
+        ChdDiagnostics.Clear();
+
         var me = _chd.Map[hunknum];
 
         // Read-ahead L2 cache: check if a background task already decompressed this hunk.
@@ -2628,24 +2640,23 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         if (_cacheSize > 1 && TryGetCachedHunk(hunknum, buffer))
             return ChdError.Chderrnone;
 
-        // Parent-referenced hunk: resolve against the parent CHD.
-        if (me.Comptype == CompressionType.Compressionparent)
-        {
-            var err = ReadParentHunk(me, buffer);
-            if (err == ChdError.Chderrnone && _cacheSize > 1)
-                AddToCache(hunknum, buffer);
-            if (err == ChdError.Chderrnone)
-                _readAhead?.SubmitReadAhead(hunknum);
-            return err;
-        }
-
-        // Resolve the entry that actually holds compressed data (follow SELF links).
-        var dataEntry = me;
-        while (dataEntry is { Comptype: CompressionType.Compressionself })
-            dataEntry = dataEntry.SelfMapEntry;
-
+        // chdman's read_hunk resolves a COMPRESSION_SELF entry by recursing into the referenced
+        // hunk, so the referenced entry's own type and checksum apply. Follow the link here for
+        // the same behaviour: the target may itself be a SELF entry (a chain) or a PARENT entry,
+        // and its CRC (not the SELF entry's zero CRC) must be verified.
+        var dataEntry = ResolveDataEntry(me);
         if (dataEntry is null)
             return ChdError.Chderrinvaliddata;
+
+        if (dataEntry.Comptype == CompressionType.Compressionparent)
+        {
+            var parentErr = ReadParentHunk(dataEntry, buffer);
+            if (parentErr == ChdError.Chderrnone && _cacheSize > 1)
+                AddToCache(hunknum, buffer);
+            if (parentErr == ChdError.Chderrnone)
+                _readAhead?.SubmitReadAhead(hunknum);
+            return parentErr;
+        }
 
         var loaded = false;
         try
@@ -2669,13 +2680,26 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 if (dataEntry.BuffIn == null || dataEntry.BuffIn.Length < dataEntry.Length)
                     dataEntry.BuffIn = new byte[dataEntry.Length];
 
-                ReadDataAt((long)dataEntry.Offset, dataEntry.BuffIn);
+                try
+                {
+                    ReadDataAt((long)dataEntry.Offset, dataEntry.BuffIn);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // chdman propagates its file_read error (READ_ERROR); mapping an I/O failure
+                    // to DECOMPRESSION_ERROR blamed the codec for a disk/network problem.
+                    ChdDiagnostics.SetDetail(
+                        $"I/O error reading compressed hunk data at offset 0x{dataEntry.Offset:X}: {ex.Message}"
+                    );
+                    Log.LogWarning(ex, "Failed to read compressed data for hunk {HunkNumber}", hunknum);
+                    return ChdError.Chderrreaderror;
+                }
 
                 loaded = true;
             }
 
             var rbErr = ChdBlockRead.ReadBlock(
-                me,
+                dataEntry,
                 new ArrayPool(_chd.Blocksize),
                 _chd.ChdReader,
                 _codec,
@@ -2706,6 +2730,30 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
             if (loaded)
                 dataEntry.BuffIn = null;
         }
+    }
+
+    /// <summary>
+    ///     Follows <see cref="CompressionType.Compressionself" /> links to the entry that actually
+    ///     holds (or references through the parent) the hunk's data, mirroring chdman's
+    ///     <c>read_hunk</c> recursion. Returns <see langword="null" /> for a missing link or a
+    ///     cycle; <c>LinkSelfBlocks</c> already rejects cycles at open, so the hop cap is a
+    ///     defensive backstop.
+    /// </summary>
+    /// <param name="entry">The map entry read from the requested hunk.</param>
+    /// <returns>The resolved data or parent entry, or <see langword="null" /> for a broken chain.</returns>
+    private MapEntry? ResolveDataEntry(MapEntry entry)
+    {
+        var hops = 0;
+        while (entry.Comptype == CompressionType.Compressionself)
+        {
+            var target = entry.SelfMapEntry;
+            if (target is null || ++hops > _chd.Map.Length)
+                return null;
+
+            entry = target;
+        }
+
+        return entry;
     }
 
     /// <summary>
@@ -2770,18 +2818,16 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         if (buffer.Length < _chd.Blocksize)
             return ChdError.Chderrinvalidparameter;
 
+        ChdDiagnostics.Clear();
+
         var me = _chd.Map[hunknum];
 
-        if (me.Comptype == CompressionType.Compressionparent)
-            return ReadParentHunkConcurrent(me, buffer, cancellationToken);
-
-        // Resolve the entry that actually holds compressed data (follow SELF links).
-        var dataEntry = me;
-        while (dataEntry is { Comptype: CompressionType.Compressionself })
-            dataEntry = dataEntry.SelfMapEntry;
-
+        var dataEntry = ResolveDataEntry(me);
         if (dataEntry is null)
             return ChdError.Chderrinvaliddata;
+
+        if (dataEntry.Comptype == CompressionType.Compressionparent)
+            return ReadParentHunkConcurrent(dataEntry, buffer, cancellationToken);
 
         try
         {
@@ -2801,13 +2847,24 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
 
                 // Local buffer: the map entry's shared BuffIn slot is not concurrency-safe.
                 compressed = new byte[dataEntry.Length];
-                ReadDataAtConcurrent((long)dataEntry.Offset, compressed);
+                try
+                {
+                    ReadDataAtConcurrent((long)dataEntry.Offset, compressed);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    ChdDiagnostics.SetDetail(
+                        $"I/O error reading compressed hunk data at offset 0x{dataEntry.Offset:X}: {ex.Message}"
+                    );
+                    Log.LogWarning(ex, "Failed to read compressed data for hunk {HunkNumber}", hunknum);
+                    return ChdError.Chderrreaderror;
+                }
             }
 
             using var codec = _concurrentCodec.Value;
             ArgumentNullException.ThrowIfNull(codec);
             var rbErr = ChdBlockRead.ReadBlock(
-                me,
+                dataEntry,
                 new ArrayPool(_chd.Blocksize),
                 _chd.ChdReader,
                 codec,
@@ -2840,7 +2897,10 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
     /// </summary>
     private void LogHunkDecompressFailure(uint hunknum, MapEntry dataEntry, ChdError err)
     {
-        var detail = ChdDiagnostics.TakeDetail();
+        // Peek (not take): the read caller (ChdEncoder.Copy) attaches this detail to the
+        // exception it throws, so a bug report names the codec failure instead of a bare
+        // "Decompression failed".
+        var detail = ChdDiagnostics.Peek();
         if (detail == null)
             return;
 

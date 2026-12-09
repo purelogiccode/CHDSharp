@@ -17,6 +17,21 @@ internal static class ChdDiagnostics
         _detail = detail;
     }
 
+    /// <summary>Clears the recorded detail for the current thread.</summary>
+    internal static void Clear()
+    {
+        _detail = null;
+    }
+
+    /// <summary>
+    ///     Returns the most recent failure detail recorded on the current thread without clearing
+    ///     it, so a read caller can attach the reason after the read layer has already logged it.
+    /// </summary>
+    internal static string? Peek()
+    {
+        return _detail;
+    }
+
     /// <summary>
     ///     Returns the most recent failure detail recorded on the current thread (or
     ///     <c>null</c> when none was recorded) and clears it.

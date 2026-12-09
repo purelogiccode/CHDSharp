@@ -1392,9 +1392,7 @@ public static class ChdEncoder
                     Array.Clear(buffer, 0, buffer.Length);
                     var err = source.Read(offset, buffer, 0, toRead);
                     if (err != ChdError.Chderrnone)
-                        throw new InvalidDataException(
-                            $"Failed to read hunk {hunkIndex} from source CHD: {err.GetMessage()} ({err})"
-                        );
+                        throw BuildSourceReadFailure(source, hunkIndex, err);
 
                     if (toRead > 0)
                         SwapCdda16(buffer, toRead, CdConstants.MaxSectorData, CdConstants.FrameSize);
@@ -1412,9 +1410,7 @@ public static class ChdEncoder
                     Array.Clear(buffer, 0, buffer.Length);
                     var err = source.Read(offset, buffer, 0, toRead);
                     if (err != ChdError.Chderrnone)
-                        throw new InvalidDataException(
-                            $"Failed to read hunk {hunkIndex} from source CHD: {err.GetMessage()} ({err})"
-                        );
+                        throw BuildSourceReadFailure(source, hunkIndex, err);
 
                     return toRead;
                 };
@@ -1431,6 +1427,33 @@ public static class ChdEncoder
                 cancellationToken
             );
         }
+    }
+
+    /// <summary>
+    ///     Builds the exception for a failed source-hunk read in <see cref="Copy" />, naming the
+    ///     hunk's codec and the codec-level diagnostic (CRC mismatch, codec error, I/O failure)
+    ///     recorded while the hunk was read. chdman reports the underlying read/decode failure; a
+    ///     bare error code hid whether the source was corrupt or the disk failed.
+    /// </summary>
+    /// <param name="source">The source CHD being copied.</param>
+    /// <param name="hunkIndex">The source hunk index that failed.</param>
+    /// <param name="err">The error returned by the source read.</param>
+    /// <returns>An exception describing the failed hunk.</returns>
+    private static InvalidDataException BuildSourceReadFailure(
+        ChdFile source,
+        uint hunkIndex,
+        ChdError err
+    )
+    {
+        var detail = ChdDiagnostics.TakeDetail();
+        var codec = hunkIndex < source.HunkCount ? source.GetHunkCodecName(hunkIndex) : "unknown";
+
+        var message =
+            $"Failed to read hunk {hunkIndex} from source CHD ({codec}): {err.GetMessage()} ({err})";
+        if (!string.IsNullOrWhiteSpace(detail))
+            message += $" - {detail}";
+
+        return new InvalidDataException(message);
     }
 
     /// <summary>
