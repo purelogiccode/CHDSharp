@@ -1,5 +1,63 @@
 # CHDSharp Release Notes
 
+## CHDSharp v1.7.4
+
+Read-path parity bug-fix release on top of v1.7.3. No public API or encoder-output changes.
+
+**Released:** 2026-12-09 - [NuGet](https://www.nuget.org/packages/CHDSharp/1.7.4) -
+[NuGet CLI](https://www.nuget.org/packages/CHDSharp.Cli/1.7.4) -
+[CLI bundles](https://github.com/purelogiccode/CHDSharp/releases/tag/v1.7.4)
+
+### SELF hunks that reference a PARENT hunk
+
+chdman's `read_hunk` resolves a `COMPRESSION_SELF` entry by recursing into the referenced hunk, so
+a SELF entry may point at any hunk type - including `COMPRESSION_PARENT`. CHDSharp used to resolve
+the SELF link only for compressed targets: a SELF-to-PARENT map fell through to the read switch's
+default and returned `Chderrdecompressionerror`, surfacing as:
+
+```text
+Failed to read hunk N from source CHD: Decompression failed (Chderrdecompressionerror)
+```
+
+A `chdman copy` of the same file succeeds (`chdman` 0.289). `ReadHunk`, `ReadHunkAsync` and
+`ReadHunkConcurrent` now follow the SELF chain to the referenced entry and dispatch on its actual
+type, exactly like chdman. The regression test builds a child CHD whose second PARENT entry is
+rewritten to a SELF reference to the first PARENT entry; the old code fails with
+`Chderrdecompressionerror`, the new code returns the parent's data, and `chdman copy` accepts the
+same file.
+
+### Compressed-data I/O failures are read errors
+
+A file read failure while loading a hunk's compressed bytes is now reported as
+`Chderrreaderror` instead of `Chderrdecompressionerror`, matching chdman's propagation of its
+`file_read` error. This distinguishes a failing disk or network share from a corrupt codec stream
+in logs and bug reports, in the synchronous, asynchronous and concurrent read paths.
+
+### Actionable copy failures
+
+`ChdEncoder.Copy` now includes the failing hunk's codec name and the codec-level diagnostic
+(`ChdDiagnostics`, for example `hunk CRC16 mismatch: expected ... computed ...`) in its
+`InvalidDataException`, so a caller can tell corrupt source data from a disk failure without
+reading the log.
+
+### Verification
+
+- `dotnet build -c Release`: 0 warnings, 0 errors.
+- `jb inspectcode CSharp_CHDSharp.sln --severity=WARNING`: 0 findings.
+- Library tests: 4,227 passed and encoder tests: 456 passed on `net8.0`, `net9.0`, `net10.0` and
+  `net11.0` (18,732 total).
+- Quick battle harness: 905/905 checks against `chdman` 0.289.
+- Real-corpus check: 12 chdman-created CD/DVD CHDs (PS2 DVD and PSX CD, including cdfl) verify and
+  copy identically with `chdman` and CHDSharp.
+
+### Upgrade notes
+
+Use the bundle matching your platform: `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS.
+Linux users may need `chmod +x CHDSharp` after extracting; macOS users should copy `CHDSharp` out
+of the mounted disk image. Existing `CHDSharp.Cli` installations update with
+`dotnet tool update --global CHDSharp.Cli`. The CLI update check expects the same asset names as
+v1.7.3, with the version bumped to v1.7.4.
+
 ## CHDSharp v1.7.3
 
 Tooling release on top of v1.7.2. No public API or encoder-output changes.

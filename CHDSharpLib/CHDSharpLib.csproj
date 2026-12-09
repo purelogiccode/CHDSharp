@@ -18,7 +18,7 @@
         <RepositoryType>git</RepositoryType>
         <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
         <PackageLicenseExpression></PackageLicenseExpression>
-        <PackageReleaseNotes>v1.7.3: Tooling release. The CLI is also published as the CHDSharp.Cli .NET tool, Windows bundles have winget manifests, and CI now packs and verifies both NuGet packages, checks the tool layout for net8.0/net9.0/net10.0/net11.0, and smoke-installs the tool. The logger-capture tests are serialized. No public API or encoder output changes: 4,223 library tests + 456 encoder tests on each target framework, jb inspectcode 0 findings, CI chdman parity smoke passed. Pure C# - zero native dependencies. Targets net8.0/net9.0/net10.0/net11.0.</PackageReleaseNotes>
+        <PackageReleaseNotes>v1.7.4: chdman read-path parity. COMPRESSION_SELF hunks are resolved recursively like chdman's read_hunk, including a SELF entry that references a PARENT entry (previously Chderrdecompressionerror, which made a chdman-equivalent copy fail). Compressed-hunk data I/O failures now return Chderrreaderror instead of Chderrdecompressionerror, and ChdEncoder.Copy names the hunk codec and the diagnostic detail (for example a CRC16 mismatch) in its exception. No encoder output changes: 4,227 library tests + 456 encoder tests on net11.0, 905/905 quick chdman parity checks, jb inspectcode 0 findings. Pure C# - zero native dependencies. Targets net8.0/net9.0/net10.0/net11.0.</PackageReleaseNotes>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>
     </PropertyGroup>

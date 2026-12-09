@@ -22,7 +22,7 @@
         <RepositoryType>git</RepositoryType>
         <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
         <PackageLicenseExpression></PackageLicenseExpression>
-        <PackageReleaseNotes>v1.7.3: The CHDSharp command-line tool is distributed as a .NET tool. Install with 'dotnet tool install --global CHDSharp.Cli' and run 'chdsharp help'. Targets net8.0/net9.0/net10.0/net11.0 and bundles every managed dependency. See https://github.com/purelogiccode/CHDSharp/blob/main/docs/ReleaseNotes.md for the full changelog.</PackageReleaseNotes>
+        <PackageReleaseNotes>v1.7.4: chdman read-path parity in the bundled CHDSharp library: COMPRESSION_SELF hunks resolve recursively like chdman's read_hunk (including SELF-to-PARENT maps), compressed-hunk I/O failures return Chderrreaderror, and copy errors name the codec and diagnostic detail. No CLI argument or encoder-output changes. Install with 'dotnet tool install --global CHDSharp.Cli' and run 'chdsharp help'. Targets net8.0/net9.0/net10.0/net11.0 and bundles every managed dependency. See https://github.com/purelogiccode/CHDSharp/blob/main/docs/ReleaseNotes.md for the full changelog.</PackageReleaseNotes>
     </PropertyGroup>
     <PropertyGroup>
         <PublishRepositoryUrl>true</PublishRepositoryUrl>

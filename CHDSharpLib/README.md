@@ -20,6 +20,12 @@
 
 ---
 
+## What's New in v1.7.4
+
+- **chdman read parity for SELF hunks** - `ReadHunk` follows `COMPRESSION_SELF` links recursively like chdman's `read_hunk`, so a SELF entry that points at a `PARENT` entry resolves through the parent instead of returning `Chderrdecompressionerror`. Verified against chdman 0.289 on a crafted child CHD that chdman copies successfully.
+- **Correct error taxonomy** - compressed-hunk data I/O failures return `Chderrreaderror` (chdman propagates its `file_read` error) instead of `Chderrdecompressionerror`, and `ChdEncoder.Copy` includes the codec name and diagnostic detail (for example a CRC16 mismatch) in its exception.
+- **No public API or encoder-output changes** - 4,227 library tests + 456 encoder tests on `net11.0`, 905/905 quick `chdman` parity checks, `jb inspectcode` 0 findings.
+
 ## What's New in v1.7.3
 
 - **Companion CLI .NET tool** - the CLI is also published as `CHDSharp.Cli` (`dotnet tool install --global CHDSharp.Cli`), with Windows winget manifests. The library itself has no API or behavior changes.

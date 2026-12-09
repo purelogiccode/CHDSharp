@@ -26,6 +26,13 @@ Supports every CHD format version (V1–V5), all 10 compression codecs, parent/c
 
 ---
 
+## What's New in v1.7.4
+
+- **chdman read-path parity** - a `COMPRESSION_SELF` hunk is now resolved recursively like chdman's `read_hunk`, including a SELF entry that references a `PARENT` entry. Such a map previously returned `Chderrdecompressionerror` ("Failed to read hunk N ... Decompression failed") and made a chdman-equivalent copy fail; chdman 0.289 copies the same file successfully.
+- **I/O failures are read errors** - a file read failure while loading compressed hunk data now returns `Chderrreaderror` (chdman propagates its `file_read` error) instead of blaming the codec with `Chderrdecompressionerror`, in the sync, async and concurrent paths.
+- **Actionable copy failures** - `ChdEncoder.Copy` names the failing hunk's codec and includes the codec diagnostic (for example a CRC16 mismatch) in its `InvalidDataException`, instead of a bare error code.
+- **No encoder output changes** - 4,227 library tests + 456 encoder tests on `net11.0`, 905/905 quick `chdman` parity checks, `jb inspectcode` 0 findings.
+
 ## What's New in v1.7.3
 
 - **CLI .NET tool** - the CLI is also published as `CHDSharp.Cli`: install it with `dotnet tool install --global CHDSharp.Cli` and run `chdsharp`. The package targets all four TFMs, bundles every managed dependency, and is packed, pushed and attested by the release workflow alongside `CHDSharp`.

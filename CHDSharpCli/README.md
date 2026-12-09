@@ -19,7 +19,7 @@
 
 The binary is named `CHDSharp` (e.g. `CHDSharp.exe` on Windows); the .NET tool command is `chdsharp`. It accepts the same subcommands and options as MAME's `chdman`, plus additional convenience commands.
 
-> **v1.7.3** - tooling release: the CLI is also published as the `CHDSharp.Cli` .NET tool (`dotnet tool install --global CHDSharp.Cli`), Windows bundles have winget manifests, and CI verifies and smoke-tests the tool package. No CLI output changes. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
+> **v1.7.4** - chdman read-path parity in the bundled CHDSharp library: `COMPRESSION_SELF` hunks resolve recursively (including SELF-to-PARENT maps), compressed-hunk I/O failures return `Chderrreaderror`, and copy errors name the codec and diagnostic detail. No CLI argument or encoder-output changes. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
 
 ---
 
