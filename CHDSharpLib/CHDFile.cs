@@ -3627,6 +3627,8 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
 
     /// <summary>
     ///     Generates a standard CUE sheet for this CD-ROM CHD using single-bin format.
+    ///     Tracks are numbered by sequence (<c>index + 1</c>) like chdman, independent of the
+    ///     track numbers stored in the CHD metadata.
     /// </summary>
     /// <param name="binFileName">The filename of the binary data file to reference in the CUE sheet.</param>
     /// <returns>A CUE sheet string.</returns>
@@ -3746,6 +3748,8 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
     ///     Matches <c>chdman extractcd</c> for GD-ROM in <c>MODE_CUEBIN</c> with
     ///     <c>--splitbin</c> (chdman.cpp:2854, 2945). Uses the
     ///     <c>has_physical_pregap</c> / <c>padframes</c> / <c>splitframes</c> fixup.
+    ///     Tracks are numbered by sequence (<c>index + 1</c>) like chdman, independent of the
+    ///     track numbers stored in the CHD metadata.
     /// </summary>
     /// <param name="trackFiles">
     ///     Array of filenames for each track's binary data file. Must match track count.
@@ -3825,7 +3829,9 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    ///     Generates a GDI descriptor for this GD-ROM CHD.
+    ///     Generates a GDI descriptor for this GD-ROM CHD. Tracks are numbered by sequence
+    ///     (<c>index + 1</c>) like chdman, independent of the track numbers stored in the CHD
+    ///     metadata.
     /// </summary>
     /// <param name="trackFiles">Array of filenames for each track's binary data file. Must match track count.</param>
     /// <returns>A GDI descriptor string.</returns>
@@ -4225,7 +4231,13 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 var trackFile = Path.Combine(outputDir, trackFileName);
                 gdTrackFiles.Add(trackFileName);
                 var err = cooked
-                    ? TryWriteTrackCooked(track, trackFile, progress, cancellationToken)
+                    ? TryWriteTrackCooked(
+                        track,
+                        trackNumber,
+                        trackFile,
+                        progress,
+                        cancellationToken
+                    )
                     : TryWriteTrackToFile(track, trackFile, progress, cancellationToken);
                 trackResults.Add(new TrackExtractResult(trackNumber, trackFile, err));
                 if (err == ChdError.Chderrnone)
@@ -4363,16 +4375,15 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         if (_tracks == null || _tracks.Count == 0)
             return ChdError.Chderrinvaliddata;
 
-        // chdman.cpp:2960 warn subcode omitted for CUEBIN/GDI
-        foreach (var t in _tracks)
-            if (t.SubType != ChdSubType.None)
+        // chdman.cpp:2960 warn subcode omitted for CUEBIN/GDI; tracknum+1 is the sequence number
+        for (var i = 0; i < _tracks.Count; i++)
+            if (_tracks[i].SubType != ChdSubType.None)
             {
                 Log.LogWarning(
                     "Warning: Track {Track} has subcode data.  bin/cue and gdi formats cannot contain subcode data and it will be omitted.",
-                    t.TrackNumber);
+                    i + 1);
                 Log.LogWarning(
                     "       : This may affect usage of the output image.  Use bin/toc output to keep all data.");
-                break;
             }
 
         const int tempBufferSize = 32 * 1024 * 1024;
@@ -4457,6 +4468,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
 
     private ChdError TryWriteTrackCooked(
         ChdTrackInfo track,
+        int trackNumber,
         string path,
         IProgress<ChdProgress>? progress,
         CancellationToken cancellationToken
@@ -4483,12 +4495,12 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
             // which is best-effort for single-track callers.
         }
 
-        // chdman.cpp:2960 warn subcode omitted for CUEBIN/GDI (per-track)
+        // chdman.cpp:2960 warn subcode omitted for CUEBIN/GDI (per-track, tracknum+1 numbering)
         if (track.SubType != ChdSubType.None)
         {
             Log.LogWarning(
                 "Warning: Track {Track} has subcode data.  bin/cue and gdi formats cannot contain subcode data and it will be omitted.",
-                track.TrackNumber);
+                trackNumber);
             Log.LogWarning("       : This may affect usage of the output image.  Use bin/toc output to keep all data.");
         }
 
@@ -4590,7 +4602,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         {
             Log.LogWarning(
                 "Warning: Track {Track} has subcode data.  bin/cue and gdi formats cannot contain subcode data and it will be omitted.",
-                track.TrackNumber);
+                trackIndex + 1);
             Log.LogWarning("       : This may affect usage of the output image.  Use bin/toc output to keep all data.");
         }
 
@@ -4775,8 +4787,25 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
     )
     {
         return cooked
-            ? TryWriteTrackCooked(track, path, progress, cancellationToken)
+            ? TryWriteTrackCooked(
+                track,
+                GetSequenceTrackNumber(track),
+                path,
+                progress,
+                cancellationToken
+            )
             : TryWriteTrackToFile(track, path, progress, cancellationToken);
+    }
+
+    private int GetSequenceTrackNumber(ChdTrackInfo track)
+    {
+        EnsureTracksLoaded();
+        if (_tracks != null)
+            for (var i = 0; i < _tracks.Count; i++)
+                if (ReferenceEquals(_tracks[i], track))
+                    return i + 1;
+
+        return track.TrackNumber;
     }
 
     private ChdError TryWriteTrackToFile(

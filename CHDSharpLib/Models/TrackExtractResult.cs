@@ -11,7 +11,10 @@ public sealed record TrackExtractResult
         Error = error;
     }
 
-    /// <summary>1-based track number.</summary>
+    /// <summary>
+    ///     1-based track sequence number (<c>index + 1</c>, matching chdman's extraction
+    ///     numbering), independent of the track numbers stored in the CHD metadata.
+    /// </summary>
     public int TrackNumber { get; init; }
 
     /// <summary>Path to the extracted track file, or <c>null</c> if extraction failed.</summary>

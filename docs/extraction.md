@@ -91,6 +91,12 @@ Legacy GD-ROMs detected via the `CHGT` tag store their CDDA audio tracks in **li
 
 ## Descriptor generation
 
+Generated CUE/GDI descriptors, extracted track filenames (`%t`, `trackNN`), and
+`TrackExtractResult.TrackNumber` are numbered by track **sequence** (`index + 1`), matching
+MAME `chdman` (`chdman.cpp:1536`, `:1567`, `:2774`). This is independent of the `TRACK:` numbers
+stored in the CHD metadata: a CHD whose metadata has gaps (for example 1, 2, 4) still produces a
+valid descriptor with header `3` and track lines `1`, `2`, `3`.
+
 ### CUE sheet (CD)
 
 ```csharp

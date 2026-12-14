@@ -144,6 +144,15 @@ public class EncodeCdTests : IDisposable
             Assert.StartsWith("1 ", lines[1], StringComparison.Ordinal);
             Assert.StartsWith("2 ", lines[2], StringComparison.Ordinal);
             Assert.StartsWith("3 ", lines[3], StringComparison.Ordinal);
+
+            // The GD-ROM split CUE path uses the same tracknum+1 numbering (chdman.cpp:1567).
+            var splitCue = chd.GenerateGdRomCueSheet(
+                ["track01.bin", "track02.raw", "track03.bin"]
+            );
+            Assert.Contains("TRACK 01 MODE1/2352", splitCue, StringComparison.Ordinal);
+            Assert.Contains("TRACK 02 AUDIO", splitCue, StringComparison.Ordinal);
+            Assert.Contains("TRACK 03 MODE1/2352", splitCue, StringComparison.Ordinal);
+            Assert.DoesNotContain("TRACK 04", splitCue, StringComparison.Ordinal);
         }
     }
 
