@@ -542,91 +542,91 @@ internal static class ChdBlockRead
                 if (mapEntry.SecondaryReader == null)
                     return ChdError.Chderrcodecerror;
 
-                    if (buffInOverride is null)
+                if (buffInOverride is null)
+                {
+                    lock (mapEntry)
                     {
-                        lock (mapEntry)
+                        if (mapEntry.BuffOutCache == null)
                         {
-                            if (mapEntry.BuffOutCache == null)
+                            var ret = Decompress(mapEntry, mapEntry.BuffIn, buffOut, buffOutLength, mapEntry.SecondaryReader, codec);
+                            if (ret != ChdError.Chderrnone)
+                                return ret;
+
+                            if (mapEntry.UseCount > 0)
                             {
-                                var ret = Decompress(mapEntry, mapEntry.BuffIn, buffOut, buffOutLength, mapEntry.SecondaryReader, codec);
-                                if (ret != ChdError.Chderrnone)
-                                    return ret;
-
-                                if (mapEntry.UseCount > 0)
-                                {
-                                    mapEntry.BuffOutCache = arrPool.Rent();
-                                    Array.Copy(buffOut, 0, mapEntry.BuffOutCache, 0, buffOutLength);
-                                }
-
-                                break;
+                                mapEntry.BuffOutCache = arrPool.Rent();
+                                Array.Copy(buffOut, 0, mapEntry.BuffOutCache, 0, buffOutLength);
                             }
 
-                            Array.Copy(mapEntry.BuffOutCache, 0, buffOut, 0, buffOutLength);
-
-                            if (Interlocked.Decrement(ref mapEntry.UseCount) == 0)
-                            {
-                                ReleaseCache(mapEntry, arrPool);
-                            }
-
-                            checkCrc = false;
+                            break;
                         }
 
-                        break;
-                    }
+                        Array.Copy(mapEntry.BuffOutCache, 0, buffOut, 0, buffOutLength);
 
-
-                    var cache = Volatile.Read(ref mapEntry.BuffOutCache);
-                    if (cache == null)
-                    {
-                        var ret = Decompress(mapEntry, buffInOverride, buffOut, buffOutLength, mapEntry.SecondaryReader, codec);
-
-                        if (ret != ChdError.Chderrnone)
-                            return ret;
-
-                        // if this block is re-used keep a copy of it.
-                        if (mapEntry.UseCount > 0)
+                        if (Interlocked.Decrement(ref mapEntry.UseCount) == 0)
                         {
-                            lock (mapEntry)
-                            {
-                                if (mapEntry.BuffOutCache == null && mapEntry.UseCount > 0)
-                                {
-                                    var pooled = arrPool.Rent();
-                                    Array.Copy(buffOut, 0, pooled, 0, buffOutLength);
-                                    Volatile.Write(ref mapEntry.BuffOutCache, pooled);
-                                }
-                                else
-                                {
-                                    // Lost the race: another thread already published the cache.
-                                    // This read still counts as one of the N consumers.
-                                    if (Interlocked.Decrement(ref mapEntry.UseCount) == 0)
-                                    {
-                                        ReleaseCache(mapEntry, arrPool);
-                                    }
-                                }
-                            }
+                            ReleaseCache(mapEntry, arrPool);
                         }
 
-                        break;
+                        checkCrc = false;
                     }
-
-                    Array.Copy(cache, 0, buffOut, 0, buffOutLength);
-
-                    var newUseCount = Interlocked.Decrement(ref mapEntry.UseCount);
-                    if (newUseCount == 0)
-                    {
-                        lock (mapEntry)
-                        {
-                            if (mapEntry.BuffOutCache != null)
-                            {
-                                ReleaseCache(mapEntry, arrPool);
-                            }
-                        }
-                    }
-
-                    checkCrc = false;
 
                     break;
                 }
+
+
+                var cache = Volatile.Read(ref mapEntry.BuffOutCache);
+                if (cache == null)
+                {
+                    var ret = Decompress(mapEntry, buffInOverride, buffOut, buffOutLength, mapEntry.SecondaryReader, codec);
+
+                    if (ret != ChdError.Chderrnone)
+                        return ret;
+
+                    // if this block is re-used keep a copy of it.
+                    if (mapEntry.UseCount > 0)
+                    {
+                        lock (mapEntry)
+                        {
+                            if (mapEntry.BuffOutCache == null && mapEntry.UseCount > 0)
+                            {
+                                var pooled = arrPool.Rent();
+                                Array.Copy(buffOut, 0, pooled, 0, buffOutLength);
+                                Volatile.Write(ref mapEntry.BuffOutCache, pooled);
+                            }
+                            else
+                            {
+                                // Lost the race: another thread already published the cache.
+                                // This read still counts as one of the N consumers.
+                                if (Interlocked.Decrement(ref mapEntry.UseCount) == 0)
+                                {
+                                    ReleaseCache(mapEntry, arrPool);
+                                }
+                            }
+                        }
+                    }
+
+                    break;
+                }
+
+                Array.Copy(cache, 0, buffOut, 0, buffOutLength);
+
+                var newUseCount = Interlocked.Decrement(ref mapEntry.UseCount);
+                if (newUseCount == 0)
+                {
+                    lock (mapEntry)
+                    {
+                        if (mapEntry.BuffOutCache != null)
+                        {
+                            ReleaseCache(mapEntry, arrPool);
+                        }
+                    }
+                }
+
+                checkCrc = false;
+
+                break;
+            }
 
             default:
                 return ChdError.Chderrdecompressionerror;
