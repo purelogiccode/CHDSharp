@@ -19,7 +19,9 @@
 
 The binary is named `CHDSharp` (e.g. `CHDSharp.exe` on Windows); the .NET tool command is `chdsharp`. It accepts the same subcommands and options as MAME's `chdman`, plus additional convenience commands.
 
-> **v1.7.4** - chdman read-path parity in the bundled CHDSharp library: `COMPRESSION_SELF` hunks resolve recursively (including SELF-to-PARENT maps), compressed-hunk I/O failures return `Chderrreaderror`, and copy errors name the codec and diagnostic detail. No CLI argument or encoder-output changes. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
+> **Companion GUI:** [CHDStudio](https://github.com/purelogiccode/CHDStudio) - cross-platform desktop app for converting, extracting, verifying and exploring CHD images, acting as the GUI companion to CHDSharp.
+
+> **v1.7.5** - `chdman` parity and performance: CUE/GDI descriptors, extracted track filenames, `%t` expansion and subcode warnings now number tracks by sequence (`index + 1`) like chdman, fixing CHDs with gapped track metadata; concurrent/async reads of `COMPRESSION_SELF` blocks decompress in parallel. Adds a reference to the companion GUI [CHDStudio](https://github.com/purelogiccode/CHDStudio). No encoder-output changes. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
 
 ---
 

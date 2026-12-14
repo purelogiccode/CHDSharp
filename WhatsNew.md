@@ -1,11 +1,11 @@
-# CHDSharp v1.7.4 - What's New
+# CHDSharp v1.7.5 - What's New
 
-**Released:** 2026-12-09 - [Full changelog](docs/ReleaseNotes.md) -
-[NuGet](https://www.nuget.org/packages/CHDSharp/1.7.4) -
-[NuGet CLI](https://www.nuget.org/packages/CHDSharp.Cli/1.7.4)
+**Released:** 2026-12-14 - [Full changelog](docs/ReleaseNotes.md) -
+[NuGet](https://www.nuget.org/packages/CHDSharp/1.7.5) -
+[NuGet CLI](https://www.nuget.org/packages/CHDSharp.Cli/1.7.5)
 
-CHDSharp v1.7.4 is a read-path parity bug-fix release. No public API or `chdman`-visible encoder
-output changed.
+CHDSharp v1.7.5 is a `chdman`-parity and concurrent-read performance release. No public API
+signatures or `chdman` encoder outputs changed.
 
 ---
 
@@ -13,12 +13,12 @@ output changed.
 
 | Platform | Bundle |
 |----------|--------|
-| Windows x64 | [`CHDSharp_win-x64_v1.7.4.zip`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.4/CHDSharp_win-x64_v1.7.4.zip) |
-| Windows ARM64 | [`CHDSharp_win-arm64_v1.7.4.zip`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.4/CHDSharp_win-arm64_v1.7.4.zip) |
-| Linux x64 | [`CHDSharp_linux-x64_v1.7.4.tar.gz`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.4/CHDSharp_linux-x64_v1.7.4.tar.gz) |
-| Linux ARM64 | [`CHDSharp_linux-arm64_v1.7.4.tar.gz`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.4/CHDSharp_linux-arm64_v1.7.4.tar.gz) |
-| macOS Intel | [`CHDSharp_osx-x64_v1.7.4.dmg`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.4/CHDSharp_osx-x64_v1.7.4.dmg) |
-| macOS Apple Silicon | [`CHDSharp_osx-arm64_v1.7.4.dmg`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.4/CHDSharp_osx-arm64_v1.7.4.dmg) |
+| Windows x64 | [`CHDSharp_win-x64_v1.7.5.zip`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.5/CHDSharp_win-x64_v1.7.5.zip) |
+| Windows ARM64 | [`CHDSharp_win-arm64_v1.7.5.zip`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.5/CHDSharp_win-arm64_v1.7.5.zip) |
+| Linux x64 | [`CHDSharp_linux-x64_v1.7.5.tar.gz`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.5/CHDSharp_linux-x64_v1.7.5.tar.gz) |
+| Linux ARM64 | [`CHDSharp_linux-arm64_v1.7.5.tar.gz`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.5/CHDSharp_linux-arm64_v1.7.5.tar.gz) |
+| macOS Intel | [`CHDSharp_osx-x64_v1.7.5.dmg`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.5/CHDSharp_osx-x64_v1.7.5.dmg) |
+| macOS Apple Silicon | [`CHDSharp_osx-arm64_v1.7.5.dmg`](https://github.com/purelogiccode/CHDSharp/releases/download/v1.7.5/CHDSharp_osx-arm64_v1.7.5.dmg) |
 
 Every bundle contains a **framework-dependent single-file** `CHDSharp` / `CHDSharp.exe`
 build (the .NET runtime is **not** embedded) plus `LICENSE.txt`, `README.md`, `README.txt`
@@ -34,45 +34,69 @@ chdsharp help
 
 ---
 
-## SELF hunks that reference a PARENT hunk
+## CUE/GDI track numbering matches chdman
 
-chdman's `read_hunk` resolves a `COMPRESSION_SELF` entry by recursing into the referenced hunk, so
-a SELF entry may point at any hunk type - including `COMPRESSION_PARENT`. CHDSharp used to resolve
-the SELF link only for compressed targets, so a SELF-to-PARENT map fell through to the read
-switch's default and returned `Chderrdecompressionerror`:
+MAME `chdman` numbers the tracks it writes to CUE/GDI descriptors, extracted track filenames
+(`%t`), and subcode warnings by **sequence position** (`tracknum + 1`), not by the `TRACK:`
+number stored in the CHD metadata (`chdman.cpp:1536`, `:1567`, `:2774`). CHDSharp previously
+used `track.TrackNumber` from the CHD metadata.
+
+For a CHD whose metadata has a gap (for example tracks 1, 2, 4), CHDSharp generated a GDI with
+a header of `3` but track lines `1`, `2`, `4`; feeding that descriptor back to the encoder
+failed with:
 
 ```text
-Failed to read hunk N from source CHD: Decompression failed (Chderrdecompressionerror)
+Track 4 is out of expected range of 1 to 3
 ```
 
-`chdman copy` accepts the same file. The synchronous, asynchronous and concurrent read paths now
-follow the SELF chain to the referenced entry and dispatch on its actual type, exactly like
-chdman. The regression test builds a child CHD whose second PARENT entry is rewritten to a SELF
-reference to the first PARENT entry: the old code fails with `Chderrdecompressionerror`, the new
-code returns the parent's data, and `chdman copy` 0.289 accepts the same file.
+`GenerateCueSheet`, `GenerateGdRomCueSheet`, `GenerateGdiDescriptor`, GD-ROM extraction
+filenames and `TrackExtractResult.TrackNumber`, CLI GDI / split-bin / GD-ROM CUE extraction,
+and the subcode-warning messages now use the track's sequence number (`index + 1`) like
+`chdman`. Gapped metadata now produces a valid descriptor with header `N` and track lines
+`1..N`, and round-trips through extraction and re-encoding. Regression tests cover CUE, GDI,
+GD-ROM split CUE, extraction, and the `TrackExtractResult` numbering.
 
-## Compressed-data I/O failures are read errors
+## Parallel reads of SELF-referenced blocks
 
-A file read failure while loading a hunk's compressed bytes now returns `Chderrreaderror` instead
-of `Chderrdecompressionerror`, matching chdman's propagation of its `file_read` error. A failing
-disk or network share is no longer reported as a codec problem.
+Concurrent (`ReadHunkConcurrent`), read-ahead and asynchronous (`ReadHunkAsync`) reads of hunks
+stored as `COMPRESSION_SELF` used to serialize on the referenced source block's lock, capping
+throughput at serial speed for SELF-heavy CHDs.
 
-## Actionable copy failures
+When a caller-supplied compressed input buffer is present, concurrent readers now decompress
+in parallel; only cache publication and release serialize on the map-entry lock, using
+`Volatile` reads/writes and atomic `UseCount` updates. Sequential reads keep the original
+locked path, and the output bytes and error codes are unchanged. Contributed by Ricardo
+Escobar Barrios (#16).
 
-`ChdEncoder.Copy` now includes the failing hunk's codec name and the codec-level diagnostic
-(`ChdDiagnostics`, for example a CRC16 mismatch) in its `InvalidDataException`, so callers can
-tell corrupt source data from a disk failure without opening the log.
+## Documentation
+
+- `README.md` and `CHDSharpLib/README.md` no longer duplicate the full release history; see
+  [WhatsNew.md](WhatsNew.md) for latest highlights and
+  [docs/ReleaseNotes.md](docs/ReleaseNotes.md) for the full changelog.
+- The READMEs and documentation now reference [CHDStudio](https://github.com/purelogiccode/CHDStudio),
+  the cross-platform desktop GUI companion for converting, extracting, verifying and exploring
+  CHD images.
+- [`docs/extraction.md`](docs/extraction.md) documents the sequential track-numbering behavior.
+
+## Tooling
+
+- DocFX 2.82.0 in `.config/dotnet-tools.json`.
+- GitHub Actions refreshed with SHA-pinned updates (`github/codeql-action` 4.39.6,
+  `ruby/setup-ruby` 1.349.0).
+- NuGet dependencies refreshed: `System.IO.Hashing` and
+  `Microsoft.Extensions.Logging.Abstractions` 11.0.1, `Microsoft.SourceLink.GitHub` 11.0.101,
+  `Serilog` 4.4.2, `Serilog.Sinks.File` 8.0.0, `xunit.v3` 4.0.4,
+  `Microsoft.NET.Test.Sdk` 18.13.0, `Meziantou.Analyzer` 3.0.355,
+  `Roslynator.Analyzers` 5.1.0 and `InlineMethod.Fody` 0.8.9.
 
 ## Verification
 
 - `dotnet build -c Release`: 0 warnings, 0 errors.
 - `jb inspectcode CSharp_CHDSharp.sln --severity=WARNING`: **0 findings**.
-- Library tests: **4,227 passed** and encoder tests: **456 passed** on `net8.0`, `net9.0`,
-  `net10.0` and `net11.0` (**18,732 tests total**).
+- Library tests: **4,228 passed** and encoder tests: **458 passed** on `net8.0`, `net9.0`,
+  `net10.0` and `net11.0` (**18,744 tests total**).
 - Quick battle harness: **905/905 checks** against `chdman` 0.289.
-- Real-corpus check: 12 chdman-created CD/DVD CHDs (PS2 DVD and PSX CD, including `cdfl`) verify
-  and copy identically with `chdman` and CHDSharp.
-- No public API changes and no encoder output changes.
+- No public API signatures changed and no encoder-output changes.
 
 ## Upgrade notes
 
@@ -81,6 +105,6 @@ tell corrupt source data from a disk failure without opening the log.
   out of the mounted disk image.
 - Existing `CHDSharp.Cli` .NET tool installs update with
   `dotnet tool update --global CHDSharp.Cli`.
-- The CLI update check expects the same asset names as v1.7.3, with the version bumped to
-  v1.7.4. Older releases remain downloadable from the
+- The CLI update check expects the same asset names as v1.7.4, with the version bumped to
+  v1.7.5. Older releases remain downloadable from the
   [releases page](https://github.com/purelogiccode/CHDSharp/releases).

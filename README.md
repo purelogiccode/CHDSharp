@@ -22,137 +22,11 @@
 
 Supports every CHD format version (V1–V5), all 10 compression codecs, parent/child differential chains, parallel verification, metadata, extraction, and CHD creation — with **zero native dependencies** and a **100% byte-for-byte match with MAME `chdman`**.
 
-> Fork of [RomVault/CHDSharp](https://github.com/RomVault/CHDSharp) by [Gordon Jefferyes](https://github.com/gjefferyes) — extended with Zstd, AVHuff, V5 compressed maps, random access, async APIs, parent/child chaining, parallel verification, seekable stream, span reads, read-ahead decompression, lazy parent resolution, encoding capabilities, and a comprehensive test suite.
+> Fork of [RomVault/CHDSharp](https://github.com/RomVault/CHDSharp) by [Gordon Jefferyes](https://github.com/gjefferyes) - extended with Zstd, AVHuff, V5 compressed maps, random access, async APIs, parent/child chaining, parallel verification, seekable stream, span reads, read-ahead decompression, lazy parent resolution, encoding capabilities, and a comprehensive test suite.
 
----
+> **Companion GUI:** [CHDStudio](https://github.com/purelogiccode/CHDStudio) - cross-platform desktop app for converting, extracting, verifying and exploring CHD images, acting as the GUI companion to CHDSharp.
 
-## What's New in v1.7.4
-
-- **chdman read-path parity** - a `COMPRESSION_SELF` hunk is now resolved recursively like chdman's `read_hunk`, including a SELF entry that references a `PARENT` entry. Such a map previously returned `Chderrdecompressionerror` ("Failed to read hunk N ... Decompression failed") and made a chdman-equivalent copy fail; chdman 0.289 copies the same file successfully.
-- **I/O failures are read errors** - a file read failure while loading compressed hunk data now returns `Chderrreaderror` (chdman propagates its `file_read` error) instead of blaming the codec with `Chderrdecompressionerror`, in the sync, async and concurrent paths.
-- **Actionable copy failures** - `ChdEncoder.Copy` names the failing hunk's codec and includes the codec diagnostic (for example a CRC16 mismatch) in its `InvalidDataException`, instead of a bare error code.
-- **No encoder output changes** - 4,227 library tests + 456 encoder tests on `net11.0`, 905/905 quick `chdman` parity checks, `jb inspectcode` 0 findings.
-
-## What's New in v1.7.3
-
-- **CLI .NET tool** - the CLI is also published as `CHDSharp.Cli`: install it with `dotnet tool install --global CHDSharp.Cli` and run `chdsharp`. The package targets all four TFMs, bundles every managed dependency, and is packed, pushed and attested by the release workflow alongside `CHDSharp`.
-- **Windows winget manifests** - `PureLogicCode.CHDSharp` manifests are generated from the Windows bundles and submitted to `microsoft/winget-pkgs`; `winget install PureLogicCode.CHDSharp` becomes available after review.
-- **CI and test stability** - the package job verifies both packages, checks the tool layout for every TFM and smoke-installs the tool; the logger-capture tests are serialized, removing the Ubuntu `net10.0` flake.
-- **Verification** - 4,223 library tests + 456 encoder tests on each of the four target frameworks (18,716 total), `jb inspectcode` 0 findings, CI `chdman` parity smoke passed. No public API or encoder-output changes.
-
-## What's New in v1.7.2
-
-- **Expected input diagnostics stay out of the Bug Report API** - a child CHD opened without its parent, a corrupt or unsupported header/map, and an unknown version are now tagged with the library's `UserError` scope. The CLI and Tester bug-report sinks skip them, so expected input problems no longer arrive as application defects, while the console and rolling file log keep the warning. Decompression and full-image hash failures remain reportable.
-- **Tooling** - `Meziantou.Analyzer 3.0.342` and SHA-pinned GitHub Actions updates for `ruby/setup-ruby`, `actions/dependency-review-action` and `ossf/scorecard-action`.
-- **Verification** - 4,223 library tests + 456 encoder tests on each of the four target frameworks (18,716 total), `jb inspectcode` 0 findings, CI `chdman` parity smoke passed. No public API or encoder-output changes.
-
-## What's New in v1.7.0
-
-- **.NET 11 and C# 15** - every project now multi-targets `net8.0`/`net9.0`/`net10.0`/`net11.0` (`net11.0-windows` for the WPF tester) and builds with `LangVersion 15`. The NuGet package includes `net11.0` assemblies for the library and all vendored codecs. Runtime packages (`Microsoft.Extensions.Logging.Abstractions`, `System.IO.Hashing`) are 11.0.0; their `netstandard2.0` assets keep the `net8.0`/`net9.0` targets working.
-- **Native CLI bundles** - Windows ships `.zip`, Linux ships `.tar.gz` and macOS ships `.dmg`. The update check resolves the correct extension per platform, and the release workflow builds each platform's bundles on its native runner.
-- **Tooling** - Dependabot updates for GitHub Actions, `Meziantou.Analyzer 3.0.339` and `xunit.v3 4.0.3`; the Pages workflow now uses the .NET 11 SDK so DocFX keeps building against `net11.0`.
-- **Verification** - 4,220 library tests + 455 encoder tests on each of the four target frameworks (18,700 total), `jb inspectcode` 0 findings, quick battle harness 905/905 checks. No public API or encoder-output changes.
-
-## What's New in v1.6.3
-
-- **Expected `createcd` input errors stay out of the Bug Report API** - malformed ISO/CUE/GDI/TOC files, truncated BIN/WAV sources and missing referenced files are now logged through `logger.UserError(...)`. The console text and exit code are unchanged (the same input is rejected by `chdman` too), but these diagnostics are no longer POSTed as application defects. Other I/O and runtime failures are still reported.
-- **Vendored codecs are explicitly frozen** - `AGENTS.md` now states that `VendoredFlac`, `VendoredLZMA`, `VendoredZLib` and `VendoredZSTD` stay byte-for-byte verbatim for `chdman` parity and may only be edited when strictly necessary, never to satisfy an analyzer or InspectCode finding.
-- **Verification** - 4,220 library tests + 455 encoder tests on each of `net8.0`/`net9.0`/`net10.0`, `jb inspectcode` 0 findings, quick battle harness 905/905 checks. No public API or encoder-output changes.
-
-## What's New in v1.6.2
-
-- **Extraction failures keep their real cause** - the extraction writers no longer flatten every exception to `Chderrwriteerror`. The underlying exception is logged at warning level, data/codec failures return `Chderrdecompressionerror`, and genuine output I/O failures return `Chderrwriteerror`. This is the fix behind the opaque `track N: Chderrwriteerror` reports.
-- **Read-ahead teardown no longer races a cached hunk** - `ReadAheadManager.TryGet` and `Clear` tolerate a semaphore disposed between cache removal and permit release, so teardown cannot throw `ObjectDisposedException`.
-- **Damaged GD-ROM metadata returns an error instead of crashing** - `ExtractToDirectoryWithReporting` returns `Chderrinvaliddata` when a GD-ROM CHD yields no tracks.
-- **No encoder output changes** - quick battle harness 3,174/3,174 checks, byte-identical to `chdman` 0.289; CD (V3/V4/V5, cdfl/cdlz/cdzl/cdzs/default) and synthetic GD-ROM GDI extraction verified byte-identical to `chdman extractcd`.
-- **Verification** - 4,219 library tests + 455 encoder tests, `jb inspectcode` 0 findings.
-
-## What's New in v1.6.1
-
-- **The bug-report API only receives real bugs** - expected user/usage errors are tagged via `logger.UserError(...)` and stay in the console and file logs without being posted as defects. That covers bad flags, invalid numbers, missing paths, sector-misaligned input, an existing output without `--force`, overridden format options and unsupported combinations (216 call sites). Genuine failures (`Open failed`, `* failed: {Message}`, verification and extraction failures) are still reported.
-- **Generated API reference** - the docs site now publishes a per-member DocFX reference at [purelogiccode.github.io/CHDSharp/api/](https://purelogiccode.github.io/CHDSharp/api/), rebuilt on every push to `main`, with DocFX pinned in `.config/dotnet-tools.json` and driven by `scripts/build-api-docs.ps1`.
-- **Pages deploy via Actions** - a new `Pages` workflow builds the Jekyll guides and the DocFX reference into one artifact and deploys it, replacing the legacy Pages rebuild request.
-- **Cleaner XML docs** - 14 duplicate `<param>` blocks in `CHD.cs` were removed; DocFX metadata builds with 0 warnings.
-- **Verification** - `CI gate` green across `net8.0`/`net9.0`/`net10.0`, `jb inspectcode` 0 findings, quick battle harness 905/905 checks.
-
-## What's New in v1.6.0
-
-- **Read-ahead teardown is non-blocking** - `Dispose()` and `ConfigureReadAhead(0)` no longer wait for in-flight reads, and duplicate in-flight hunks can no longer leak a semaphore permit. Shutdown cancellation is no longer logged as a decompression failure.
-- **Truncated CD sources now identify the failure** - a short read reports the track, frame, logical frame, source offset, sector size, bytes needed/read and the file length.
-- **Full CI and supply-chain hardening** - a single `CI gate` adds InspectCode, packaging, coverage, docs build and a `chdman` parity smoke; CodeQL (C# + Actions), Dependency Review, OpenSSF Scorecard, Dependabot, NuGet audit, SHA-pinned actions, secret scanning with push protection, private vulnerability reporting, and provenance-attested releases.
-- **Verification** - 14,013/14,013 tests across `net8.0`/`net9.0`/`net10.0` (4,216 library + 455 encoder per target framework); full battle harness 3,174/3,174 checks; `jb inspectcode` 0 findings.
-
-## What's New in v1.5.2
-
-- **Zero code-inspection warnings** - `jb inspectcode` now reports no warnings or errors for the whole solution (308 before). The vendored codec sources are excluded from style inspections in `.editorconfig` and remain untouched for `chdman` parity; the first-party fixes removed redundant null checks and dead tester state.
-- **CI deploys the docs** - after the three-OS build/test matrix passes on `main`, CI regenerates the GitHub wiki from `docs/` and requests a Pages rebuild; the tag pipeline does the same on every release.
-- **Dark docs theme and badge rows** - the documentation site is dark by default with a persisted light/dark toggle, and every README starts with its badge row.
-- **Verification** - full `dotnet test` across `net8.0`/`net9.0`/`net10.0`: 14,004/14,004 passed; full battle harness: 3,174/3,174 checks, byte-identical `chdman` output.
-
-## What's New in v1.5.1
-
-- **Single-bin multisession cues with an unusable lead-out now encode exactly like chdman** - a `REM LEAD-OUT` at or before the session's last track (`REM LEAD-OUT 00:00:00` is common in real IsoBuster/ImgBurn rips) used to trim the track to a negative length and abort (`the session lead-out values leave a negative length (-11400 frames)`). MAME compares a `uint32_t` frame count against a signed `int32_t` end frame, so the negative value wraps and the trim is skipped; the parser now performs the same unsigned comparison. Byte-identical to `chdman createcd` on the three reported failure shapes.
-- **A pad larger than its track no longer zeroes the track** - the CD reader now mirrors chdman's unsigned pad offset (`chdman.cpp:471-472`): when the pad is larger than the track the offset wraps below the track start, the pad region is unreachable, and every frame is read from the source file. The GD-ROM data/pad/split ordering now matches chdman as well.
-- **Verification** - 3 new `chdman createcd` byte-parity fixtures plus parser regression tests; `CHDSharpEncoderTest` 454/454, `CHDSharpTest` 4214/4214, battle harness `--quick` 905/905 checks.
-
-## What's New in v1.5.0
-
-- **First fully automated release** - one tag builds the six platform bundles, the GitHub release, the NuGet package, the wiki and the docs site (see `.github/workflows/release.yml` and `scripts/package-release.ps1`).
-- **Fixed built-in update check** - the CLI now links directly to the bundle for your platform (`CHDSharp_<os>-<arch>_v<version>.zip`); it previously looked up an asset name that could never match and always fell back to the releases page.
-- **Download the CLI** - bundles for Windows/Linux/macOS on x64 and ARM64 are attached to every [release](https://github.com/purelogiccode/CHDSharp/releases/latest); each contains a framework-dependent single-file binary plus `LICENSE.txt`, `README.md` and `WhatsNew.md` (requires the .NET 10 runtime).
-- **Documentation** - the `docs/` folder is now published twice: as the [documentation site](https://purelogiccode.github.io/CHDSharp/) and as the [GitHub wiki](https://github.com/purelogiccode/CHDSharp/wiki), both with the same side menu; dark theme by default.
-- **Housekeeping** - test-spawned CLI runs no longer file bug reports; badges on every README.
-
-## What's New in v1.4.5
-
-- **Multisession cue parity** - ports MAME's `REM SESSION` / `REM LEAD-IN` / `REM LEAD-OUT` / session-pregap layout rules (IsoBuster/ImgBurn single-bin trim + zero-filled inter-session gaps, Redump/DiscImageCreator synthesized lead-in/out and `.img` heuristic). Multisession cues now produce byte-identical CHDs to `chdman createcd`; malformed lead-out values are rejected with a clear error instead of being encoded as a wrong image. Verification: 3 chdman byte-parity fixtures + unit tests, suite 451/451.
-
-## What's New in v1.4.4
-
-- **Redump multi-cue Dreamcast parity** - a `.cue` with `REM SINGLE-DENSITY AREA` / `REM HIGH-DENSITY AREA` markers (MAME's `is_gdicue`) now gets the full GD-ROM layout: pregaps move onto the previous track as split regions, the last single-density track pads up to LBA 45000, and the CHD is written with `CHGD` metadata. Verified byte-identical to `chdman createcd` on a real 1.19 GB Redump multi-cue, with a byte-perfect `chdman extractcd` round-trip of all three tracks.
-- **cdrdao TOC `START` parity** - a bare `START` line (cdrdao's documented form) is now accepted as "no pregap", matching MAME 0.289's `parse_toc` exactly (`msf_to_frames("")` is 0). Previously it threw `Malformed START command`, failing cdrdao `.toc` files that `chdman` converts fine. Locked down with a parse regression test and byte-parity tests against `chdman createcd` for both `START` and `START 00:00:00`.
-
-## What's New in v1.4.3
-
-Consolidates all changes since v1.4.2 - the last chdman byte-parity gaps are closed:
-
-- **Partial-tail raw-encode fix** - `EncodeRaw`/`createraw` on inputs of ≥ 513 hunks whose length is not hunk-aligned could produce a self-consistent-but-wrong CHD (stale compression ring-buffer slots). Fixed and locked down with guardrail tests: a synthetic probe, partial-last-hunk unit tests, and a resized long-tail battle case.
-- **FLAC encoder byte parity** - fixed-predictor analysis window + native `cosf` tukey-window rounding. The vendored FLAC encode is now byte-identical to `chdman` on the verification corpora: a 7.8 GB XGD2 image (1,912,816 hunks, default codec list), a 100 MB partial-tail slice, and three single-hunk repros.
-- **Earlier byte-parity fixes in the cycle** - stale work-buffer tail + LZMA match-finder insert parity.
-- **Diagnostics** - detailed decompression-failure messages (hunk index, codec, CRC/truncation reasons) and chdman-style progress + speed-meter output.
-- **Tooling** - `CHDBattleTest` merged into a single `CHDSharpBattleTest` harness (3174/3174 vs MAME 0.289); analyzer/style hardening (regex timeouts, `CultureInfo` fixes); new benchmark suite covering all 11 codecs (decode + encode) and a chdman comparison harness.
-- **Status** - `CHDSharpTest` 12,648/12,648 (1,308/1,308 per-TFM aggregate), `CHDSharpBattleTest` 3174/3174.
-
-## What's New in v1.4.2
-
-- **Final `chdman` parity** — closes the last byte-parity gaps against MAME 0.289 (battle harness still green, 2907/2907 synthetic + 3003/3003 real-world):
-  - LZMA raw-encode now replicates `chd.cpp`'s 1 MiB compression work buffer exactly — partial final hunks keep the stale slot bytes from the previous cycle and fold into the raw SHA-1 (hash-update-order parity).
-  - `createhd` size parsing matches `chdman` (`sscanf %I64u` leading digits only — `"512K"` = 512 bytes) and small sizes round **up** to the guessed-CHS product.
-  - Laserdisc `createld`/`extractld` AVI output is now byte-identical.
-  - Strict `info`/`verify` option validation (duplicate `-i`, per-command sets) with `chdman`-consistent exit codes; DVD metadata corrected to the single-NUL byte payload (std::string `length()+1`).
-- **CLI fixes** — `createraw` accepts `--hunk-size`/`--unit-size` aliases, `extractcd` `%t` template regex fixed, corrected `hash` help texts, and a new full CLI reference (`docs/cli-commands.md`).
-- **Docs** — CHD format history added to `docs/chd-format.md`, wiki home updated, docs URL fixed.
-
-## What's New in v1.4.1
-
-- **Complete `chdman` parity** — all 16 audited discrepancies (D1–D16) plus EdgeGaps §1–§3 fixed and verified against MAME 0.289. Battle-test still green (2907/2907 synthetic + 3003/3003 real-world). Highlights:
-  - `createhd -i` now writes correct `GDDD` geometry, `createhd --ident` CHS extraction, blank `none` enforcement, and `guess_chs` parity.
-  - `extractcd` now defaults to cooked sectors and matches `chdman` for all 43 CDs + 3 GD-ROMs; GD-ROM Redump `has_physical_pregap` / `SINGLE-DENSITY` / `HIGH-DENSITY` handling is now exact.
-  - `copy` per-type default codecs (`lzma,zlib,huff,flac` vs `cdlz,cdzl,cdfl` vs `avhu`) and parent hunk-size inheritance/factor checks.
-  - `DVD ` metadata now empty (length 0), 32 MiB aligned extraction with correct audio byte-swap, and `addmeta --valuetext` no trailing NUL — all matching `chdman`.
-  - CLI option parsing is now `chdman`-strict (unknown/duplicate/missing, per-command valid sets, `isb`/`ish`/`ib`/`ih` exclusion, trailing `B` handling).
-- **New CHD Deep Reference** — `docs/chd-deep-reference.md` audited against MAME 0.289 and the library, with 9 `⚠ Correction`s vs the old reference.
-- **Tooling** — `Meziantou.Analyzer 3.0.190`, zero warnings, targets `net8.0` / `net9.0` / `net10.0`.
-
-## What's New in v1.4.0
-
-- **Full `chdman` CLI argument parity** — the CLI (`CHDSharp`) accepts every `chdman` subcommand: `info`, `verify`, `createraw`, `createhd`, `createcd`, `createdvd`, `createld`, `extractraw`, `extracthd`, `extractcd`, `extractdvd`, `extractld`, `copy`, `addmeta`, `delmeta`, `dumpmeta`, `listtemplates`.
-- **Full `chdman` battle-test parity (2611/2611 + 3003/3003)** — the new `CHDSharpBattleTest` harness cross-checks the decoder and encoder against `chdman.exe` on deterministic and real-world CHD corpora.
-- **Byte-for-byte parity for *every* codec** — including `createld` (AVHuff), `cdzs`, and `zstd`.
-- **Zero native dependencies** — `VendoredZSTD` (a pure C# port of MAME's zstd 1.5.5) replaces the `ZstdSharp.Port` package, and every compression codec is vendored in pure C#. The only runtime NuGet dependency is the optional `Microsoft.Extensions.Logging.Abstractions` logging abstraction.
-- **38 bugs fixed** from a deep code review.
-
-See [docs/ReleaseNotes.md](docs/ReleaseNotes.md) for the full changelog.
+See [WhatsNew.md](WhatsNew.md) for the latest release highlights and [docs/ReleaseNotes.md](docs/ReleaseNotes.md) for the full changelog.
 
 ---
 
@@ -668,8 +542,8 @@ The full wiki lives in [`docs/`](docs/README.md):
 
 | Project | Type | Description |
 |---------|------|-------------|
-| `CHDSharpTest` | xUnit | Unit + corpus tests (4,223 tests per TFM, 30 CHD fixtures) |
-| `CHDSharpEncoderTest` | xUnit | Encoder tests (456 tests, chdman cross-validation) |
+| `CHDSharpTest` | xUnit | Unit + corpus tests (4,228 tests per TFM, 30 CHD fixtures) |
+| `CHDSharpEncoderTest` | xUnit | Encoder tests (458 tests, chdman cross-validation) |
 | `CHDSharpBattleTest` | Console | Battle harness: 3,174/3,174 (synthetic) + 3003/3003 (real-world) checks vs `chdman` |
 | `CHDSharpTester` | WPF | Interactive batch verification against `chdman` |
 | `CHDSharpTestDataGeneration` | Console | Deterministic corpus generator |

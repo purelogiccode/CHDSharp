@@ -46,6 +46,7 @@ CHDSharp is a pure C# implementation that reads and writes every CHD version wit
 | Native dependencies | **none** |
 | License | MIT (project code) / LGPL-2.1 (`VendoredFlac`) |
 | Repository | https://github.com/purelogiccode/CHDSharp |
+| Companion GUI | [CHDStudio](https://github.com/purelogiccode/CHDStudio) - cross-platform desktop app for converting, extracting, verifying and exploring CHD images |
 
 ---
 
@@ -180,11 +181,12 @@ Every producible combination is cross-checked against `chdman` (MAME 0.289) by `
 |---------|---------|
 | `CHDSharpLib` | The library itself (this wiki documents it). Includes the encoder subsystem (`CHDSharp.Encoder`). |
 | `CHDSharpCli` | Command-line CHD manager (binary: `CHDSharp`). Full `chdman` subcommand parity. |
-| `CHDSharpTest` | xUnit unit + corpus test suite (4,214 tests per target framework, 30 deterministic CHD files). |
-| `CHDSharpEncoderTest` | xUnit encoder suite (454 tests) with chdman cross-validation. |
+| `CHDSharpTest` | xUnit unit + corpus test suite (4,228 tests per target framework, 30 deterministic CHD files). |
+| `CHDSharpEncoderTest` | xUnit encoder suite (458 tests) with chdman cross-validation. |
 | `CHDSharpBattleTest` | Battle harness: 3,174/3,174 (deterministic) + 3003/3003 (real-world) checks vs `chdman`. |
 | `CHDSharpTestDataGeneration` | Deterministic corpus generator (drives vintage `chdman` binaries). |
 | `CHDSharpTester` | WPF interactive batch verifier cross-checked against `chdman`. |
+| [CHDStudio](https://github.com/purelogiccode/CHDStudio) | Companion cross-platform desktop GUI (separate repository) for converting, extracting, verifying and exploring CHD images. |
 
 ---
 

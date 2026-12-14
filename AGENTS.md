@@ -131,7 +131,7 @@ matches `Directory.Build.props`.
 2. **Update the release notes**:
    - `WhatsNew.md` - heading, release date, NuGet links (library and CLI) and the six `v<version>` bundle links.
    - `docs/ReleaseNotes.md` — new `## CHDSharp v<version>` section at the top.
-   - `README.md` and `CHDSharpLib/README.md` — new `## What's New in v<version>` block.
+   - `README.md` and `CHDSharpLib/README.md` - keep release history out of the READMEs; link to `WhatsNew.md` / `docs/ReleaseNotes.md` (and keep the CHDStudio companion GUI reference).
    - Per-project banners (`CHDSharpCli`, `CHDSharpTest`, `CHDSharpTestDataGeneration`).
    - `CHDSharpLib/CHDSharpLib.csproj` and `CHDSharpCli/CHDSharpCli.csproj` — `<PackageReleaseNotes>`.
    - `docs/building.md` — the project-tree version, the "currently `<version>`" line and the example bundle name.
@@ -166,8 +166,8 @@ matches `Directory.Build.props`.
 6. **Tag and push**:
 
    ```bash
-   git tag -a v1.7.4 -m "CHDSharp v1.7.4"
-   git push origin main v1.7.4
+   git tag -a v1.7.5 -m "CHDSharp v1.7.5"
+   git push origin main v1.7.5
    ```
 
    `release.yml` verifies the tag against `Directory.Build.props` and requires the `ci.yml` gate
@@ -180,7 +180,7 @@ matches `Directory.Build.props`.
 7. **Verify the release**:
 
    ```bash
-   gh release view v1.7.4
+   gh release view v1.7.5
    gh run list --workflow=release.yml --limit 1
    (Invoke-RestMethod https://api.nuget.org/v3-flatcontainer/chdsharp/index.json).versions
    (Invoke-RestMethod https://api.nuget.org/v3-flatcontainer/chdsharp.cli/index.json).versions
@@ -192,9 +192,9 @@ matches `Directory.Build.props`.
 8. **Submit the winget update** (after the Windows bundles exist):
 
    ```powershell
-   ./scripts/update-winget-manifests.ps1 -Version 1.7.4
-   winget validate --manifest ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.4
-   wingetcreate submit --prtitle "New package: PureLogicCode.CHDSharp version 1.7.4" --token $env:GH_TOKEN ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.4
+   ./scripts/update-winget-manifests.ps1 -Version 1.7.5
+   winget validate --manifest ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.5
+   wingetcreate submit --prtitle "New package: PureLogicCode.CHDSharp version 1.7.5" --token $env:GH_TOKEN ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.5
    ```
 
    The generated manifest set lives under `packaging/winget/manifests/p/PureLogicCode/CHDSharp/`
