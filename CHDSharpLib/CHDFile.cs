@@ -3690,7 +3690,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
 
             sb.AppendLine(
                 CultureInfo.InvariantCulture,
-                $"  TRACK {track.TrackNumber:D2} {modeStr}"
+                $"  TRACK {i + 1:D2} {modeStr}"
             );
 
             switch (track.PreGap)
@@ -3790,7 +3790,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 _ => $"MODE1/{track.DataSize:D4}"
             };
 
-            sb.AppendLine(CultureInfo.InvariantCulture, $"  TRACK {track.TrackNumber:D2} {modeStr}");
+            sb.AppendLine(CultureInfo.InvariantCulture, $"  TRACK {i + 1:D2} {modeStr}");
 
             // For split CUE each FILE starts at 00:00:00 (discoffs per file = 0)
             switch (track.PreGap)
@@ -3866,7 +3866,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
             var quotedName = trackFiles[i].Contains(' ') ? $"\"{trackFiles[i]}\"" : trackFiles[i];
             sb.AppendLine(
                 CultureInfo.InvariantCulture,
-                $"{track.TrackNumber} {(uint)start} {trackType} {track.DataSize} {quotedName} 0"
+                $"{i + 1} {(uint)start} {trackType} {track.DataSize} {quotedName} 0"
             );
             cumulative += (ulong)track.Frames;
         }
@@ -4207,17 +4207,19 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 return new ExtractResult(created, trackResults, ChdError.Chderrinvaliddata);
 
             var gdTrackFiles = new List<string>();
-            foreach (var track in Tracks!)
+            for (var i = 0; i < Tracks!.Count; i++)
             {
+                var track = Tracks[i];
+                var trackNumber = i + 1;
                 string trackFileName;
                 if (cooked)
                 {
                     var ext = track.TrackType == ChdTrackType.Audio ? ".raw" : ".bin";
-                    trackFileName = $"{baseFileName}{track.TrackNumber:D2}{ext}";
+                    trackFileName = $"{baseFileName}{trackNumber:D2}{ext}";
                 }
                 else
                 {
-                    trackFileName = $"track{track.TrackNumber:D2}.bin";
+                    trackFileName = $"track{trackNumber:D2}.bin";
                 }
 
                 var trackFile = Path.Combine(outputDir, trackFileName);
@@ -4225,7 +4227,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 var err = cooked
                     ? TryWriteTrackCooked(track, trackFile, progress, cancellationToken)
                     : TryWriteTrackToFile(track, trackFile, progress, cancellationToken);
-                trackResults.Add(new TrackExtractResult(track.TrackNumber, trackFile, err));
+                trackResults.Add(new TrackExtractResult(trackNumber, trackFile, err));
                 if (err == ChdError.Chderrnone)
                     created.Add(trackFile);
             }

@@ -6064,13 +6064,14 @@ internal static partial class Program
                             for (var ti = 0; ti < tracks.Count; ti++)
                             {
                                 var track = tracks[ti];
+                                var trackNumber = ti + 1;
                                 string trackFileName;
                                 string trackFile;
                                 // Expand %t template per chdman.cpp:2749 (leading_escape + printf width/sign)
                                 if (binPath.Contains('%', StringComparison.Ordinal))
                                 {
                                     var expanded =
-                                        ExpandChdmanOutputBinTemplate(binPath, track.TrackNumber, true);
+                                        ExpandChdmanOutputBinTemplate(binPath, trackNumber, true);
                                     trackFile = Path.IsPathRooted(expanded)
                                         ? expanded
                                         : Path.Combine(outputDir, expanded);
@@ -6082,13 +6083,13 @@ internal static partial class Program
                                 else
                                 {
                                     var ext = track.TrackType == ChdTrackType.Audio ? ".raw" : ".bin";
-                                    trackFileName = $"{baseName}{track.TrackNumber:D2}{ext}";
+                                    trackFileName = $"{baseName}{trackNumber:D2}{ext}";
                                     trackFile = Path.Combine(outputDir, trackFileName);
                                 }
 
                                 log.Information(
                                     "  Track {Track}: {Frames} frames -> {File}",
-                                    track.TrackNumber,
+                                    trackNumber,
                                     track.Frames,
                                     Path.GetFileName(trackFile)
                                 );
@@ -6097,7 +6098,7 @@ internal static partial class Program
                                 {
                                     log.Warning(
                                         "  Track {Track} extraction failed: {Error}",
-                                        track.TrackNumber,
+                                        trackNumber,
                                         trackErr
                                     );
                                     return false;
@@ -6144,11 +6145,12 @@ internal static partial class Program
                         for (var ti = 0; ti < fixupTracks.Count; ti++)
                         {
                             var track = fixupTracks[ti];
+                            var trackNumber = ti + 1;
                             string trackFileName;
                             string trackFile;
                             if (binPath != null)
                             {
-                                var expanded = ExpandChdmanOutputBinTemplate(binPath, track.TrackNumber, true);
+                                var expanded = ExpandChdmanOutputBinTemplate(binPath, trackNumber, true);
                                 trackFile = Path.IsPathRooted(expanded)
                                     ? expanded
                                     : Path.Combine(outputDir, expanded);
@@ -6159,13 +6161,13 @@ internal static partial class Program
                             else
                             {
                                 var ext = track.TrackType == ChdTrackType.Audio ? ".raw" : ".bin";
-                                trackFileName = $"{baseName}{track.TrackNumber:D2}{ext}";
+                                trackFileName = $"{baseName}{trackNumber:D2}{ext}";
                                 trackFile = Path.Combine(outputDir, trackFileName);
                             }
 
                             log.Information(
                                 "  Track {Track}: {Frames} frames (pad {Pad} split {Split}) -> {File}",
-                                track.TrackNumber,
+                                trackNumber,
                                 track.Frames,
                                 track.PadFrames,
                                 track.SplitFrames,
@@ -6182,7 +6184,7 @@ internal static partial class Program
                             {
                                 log.Warning(
                                     "  Track {Track} extraction failed: {Error}",
-                                    track.TrackNumber,
+                                    trackNumber,
                                     trackErr
                                 );
                                 return false;
@@ -6208,13 +6210,15 @@ internal static partial class Program
                     Directory.CreateDirectory(outputDir);
 
                     var trackNames = new List<string>();
-                    foreach (var track in chd.Tracks)
+                    for (var ti = 0; ti < chd.Tracks.Count; ti++)
                     {
+                        var track = chd.Tracks[ti];
+                        var trackNumber = ti + 1;
                         string trackFileName;
                         string trackFile;
                         if (binPath != null)
                         {
-                            var expanded = ExpandChdmanOutputBinTemplate(binPath, track.TrackNumber, true);
+                            var expanded = ExpandChdmanOutputBinTemplate(binPath, trackNumber, true);
                             trackFile = Path.IsPathRooted(expanded)
                                 ? expanded
                                 : Path.Combine(outputDir, expanded);
@@ -6225,13 +6229,13 @@ internal static partial class Program
                         }
                         else
                         {
-                            trackFileName = $"track{track.TrackNumber:D2}.bin";
+                            trackFileName = $"track{trackNumber:D2}.bin";
                             trackFile = Path.Combine(outputDir, trackFileName);
                         }
 
                         log.Information(
                             "  Track {Track}: {Frames} frames -> {File}",
-                            track.TrackNumber,
+                            trackNumber,
                             track.Frames,
                             Path.GetFileName(trackFile)
                         );
@@ -6240,7 +6244,7 @@ internal static partial class Program
                         {
                             log.Warning(
                                 "  Track {Track} extraction failed: {Error}",
-                                track.TrackNumber,
+                                trackNumber,
                                 trackErr
                             );
                             return false;
@@ -6275,7 +6279,7 @@ internal static partial class Program
                                 $"MODE1/{track.DataSize:D4}"
                             )
                         };
-                        cueSb.AppendLine(CultureInfo.InvariantCulture, $"  TRACK {track.TrackNumber:D2} {modeStr}");
+                        cueSb.AppendLine(CultureInfo.InvariantCulture, $"  TRACK {ti + 1:D2} {modeStr}");
                         cueSb.AppendLine("    INDEX 01 00:00:00");
                     }
 

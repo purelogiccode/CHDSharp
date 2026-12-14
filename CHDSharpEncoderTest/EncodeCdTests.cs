@@ -67,6 +67,87 @@ public class EncodeCdTests : IDisposable
     }
 
     [Fact]
+    public void GenerateCueSheet_NumbersTracksBySequenceLikeChdman()
+    {
+        // chdman's output_track_metadata numbers CUE/GDI tracks with tracknum+1
+        // (chdman.cpp:1567 in 0.289), independent of the TRACK value stored in the CHD metadata.
+        // A cue authored with a gap (TRACK 01 + TRACK 03) must round-trip to TRACK 01 + TRACK 02.
+        WriteCue(
+            """
+            FILE "game.bin" BINARY
+              TRACK 01 MODE1/2352
+                INDEX 01 00:00:00
+              TRACK 03 AUDIO
+                INDEX 01 00:00:05
+            """
+        );
+        WriteBin(2352L * 10);
+        var cuePath = Path.Combine(_dir, "test.cue");
+        var chdPath = Path.Combine(_dir, "test.chd");
+
+        ChdEncoder.EncodeCd(cuePath, chdPath);
+
+        var err = ChdFile.Open(chdPath, out var chd);
+        Assert.Equal(ChdError.Chderrnone, err);
+        using (chd)
+        {
+            Assert.NotNull(chd!.Tracks);
+            Assert.Equal(2, chd.Tracks.Count);
+            Assert.Equal(3, chd.Tracks[1].TrackNumber);
+
+            var cue = chd.GenerateCueSheet("game.bin");
+            Assert.Contains("TRACK 01 MODE1/2352", cue, StringComparison.Ordinal);
+            Assert.Contains("TRACK 02 AUDIO", cue, StringComparison.Ordinal);
+            Assert.DoesNotContain("TRACK 03", cue, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void GenerateGdiDescriptor_NumbersTracksBySequenceLikeChdman()
+    {
+        // Same gap, on the GD-ROM path: a multi-cue whose high-density track is TRACK 04. chdman
+        // writes the GDI lines as tracknum+1 (chdman.cpp:1536 in 0.289), so the generated
+        // descriptor must be 3 lines numbered 1, 2 and 3, never "3" followed by a line "4".
+        const string cue = """
+                           REM SINGLE-DENSITY AREA
+                           FILE "track01.bin" BINARY
+                             TRACK 01 MODE1/2352
+                               INDEX 01 00:00:00
+                           FILE "track02.bin" BINARY
+                             TRACK 02 AUDIO
+                               INDEX 00 00:00:00
+                               INDEX 01 00:02:00
+                           REM HIGH-DENSITY AREA
+                           FILE "track03.bin" BINARY
+                             TRACK 04 MODE1/2352
+                               INDEX 01 00:00:00
+                           """;
+        var cuePath = Path.Combine(_dir, "dreamcast.cue");
+        File.WriteAllText(cuePath, cue);
+        File.WriteAllBytes(Path.Combine(_dir, "track01.bin"), new byte[2352 * 450]);
+        File.WriteAllBytes(Path.Combine(_dir, "track02.bin"), new byte[2352 * 676]);
+        File.WriteAllBytes(Path.Combine(_dir, "track03.bin"), new byte[2352 * 100]);
+        var chdPath = Path.Combine(_dir, "dreamcast.chd");
+
+        ChdEncoder.EncodeCd(cuePath, chdPath);
+
+        var err = ChdFile.Open(chdPath, out var chd);
+        Assert.Equal(ChdError.Chderrnone, err);
+        using (chd)
+        {
+            Assert.True(chd!.IsGdRom);
+            Assert.Equal(4, chd.Tracks![^1].TrackNumber);
+
+            var gdi = chd.GenerateGdiDescriptor(["track01.bin", "track02.raw", "track03.bin"]);
+            var lines = gdi.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal("3", lines[0].Trim());
+            Assert.StartsWith("1 ", lines[1], StringComparison.Ordinal);
+            Assert.StartsWith("2 ", lines[2], StringComparison.Ordinal);
+            Assert.StartsWith("3 ", lines[3], StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void EncodeCd_LogicalImage_MatchesExpected()
     {
         // data track: 5 frames (pads to 8), audio track: 7 frames (pads to 8)
