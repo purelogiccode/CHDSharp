@@ -620,7 +620,6 @@ internal sealed class LibFlacEncoder
             order,
             riceLimit,
             maxPo,
-            (uint)bps,
             rice,
             sf.EntropyCodingMethod
         );
@@ -647,7 +646,6 @@ internal sealed class LibFlacEncoder
             order,
             riceLimit,
             maxPo,
-            (uint)bps,
             rice,
             sf.EntropyCodingMethod
         );
@@ -660,7 +658,6 @@ internal sealed class LibFlacEncoder
         uint predictorOrder,
         uint riceLimit,
         int maxPo,
-        uint bps,
         PartitionedRiceContents rice,
         EntropyCodingMethod ecm
     )
@@ -676,7 +673,7 @@ internal sealed class LibFlacEncoder
                 )
             );
 
-        PrecomputePartitionSums(residual, resSamples, predictorOrder, (uint)maxPo, bps);
+        PrecomputePartitionSums(residual, resSamples, predictorOrder, (uint)maxPo);
 
         uint bestBits = 0;
         var bestPo = 0;
@@ -714,39 +711,29 @@ internal sealed class LibFlacEncoder
             ecm.RiceParams[p] = rice.Parameters[p];
     }
 
-    private void PrecomputePartitionSums(
+    internal void PrecomputePartitionSums(
         Span<int> residual,
         uint resSamples,
         uint predOrder,
-        uint maxPo,
-        uint bps
+        uint maxPo
     )
     {
         var defaultPs = (resSamples + predOrder) >> (int)maxPo;
         var partitions = 1u << (int)maxPo;
 
-        var threshold = 32 - FlacBitMath.ILog2(defaultPs);
         var end = -(int)predOrder;
-        if (bps + FlacBitMath.MaxExtraResidualBps < threshold)
-            for (uint p = 0, s = 0; p < partitions; p++)
-            {
-                uint sum = 0;
-                end += (int)defaultPs;
-                for (; s < end; s++)
-                    sum += (uint)Math.Abs(residual[(int)s]);
+        // Accumulate in 64 bits: a pathological wide/limit-residual subframe can exceed the
+        // subframe bit depth assumption behind libFLAC's 32-bit fast path, and a wrapped
+        // sum would make SetPartitionedRice pick Rice parameter 0 for huge residuals.
+        for (uint p = 0, s = 0; p < partitions; p++)
+        {
+            ulong sum = 0;
+            end += (int)defaultPs;
+            for (; s < end; s++)
+                sum += (ulong)Math.Abs((long)residual[(int)s]);
 
-                _absSum[p] = sum;
-            }
-        else
-            for (uint p = 0, s = 0; p < partitions; p++)
-            {
-                ulong sum = 0;
-                end += (int)defaultPs;
-                for (; s < end; s++)
-                    sum += (ulong)Math.Abs((long)residual[(int)s]);
-
-                _absSum[p] = sum;
-            }
+            _absSum[p] = sum;
+        }
 
         uint from = 0,
             to = partitions;
@@ -761,7 +748,7 @@ internal sealed class LibFlacEncoder
         }
     }
 
-    private bool SetPartitionedRice(
+    internal bool SetPartitionedRice(
         uint sumOffset,
         uint resSamples,
         uint predOrder,
@@ -806,13 +793,14 @@ internal sealed class LibFlacEncoder
             if (rp >= riceLimit)
                 rp = riceLimit - 1;
 
-            var pb =
-                4
-                + (1 + rp) * ps
-                + (rp != 0 ? (uint)(mean >> (int)(rp - 1)) : (uint)(mean << 1))
-                - (ps >> 1);
+            var extra =
+                rp != 0 ? mean >> (int)(rp - 1) : mean << 1;
+            var pb = 4UL + (1UL + rp) * ps + extra - (ps >> 1);
             parms[part] = rp;
-            totalBits += pb;
+            if (pb > uint.MaxValue - totalBits)
+                totalBits = uint.MaxValue;
+            else
+                totalBits += (uint)pb;
         }
 
         bits = totalBits;

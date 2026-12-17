@@ -68,7 +68,10 @@ internal class ObjectPool<T>
         if (FastItem != null || Interlocked.CompareExchange(ref FastItem, obj, null) != null)
         {
             if (Interlocked.Increment(ref _numItems) <= _maxCapacity)
+            {
                 Items.Enqueue(obj);
+                return;
+            }
 
             // no room, clean up the count and drop the object on the floor
             _ = Interlocked.Decrement(ref _numItems);

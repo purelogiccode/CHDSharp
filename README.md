@@ -542,8 +542,8 @@ The full wiki lives in [`docs/`](docs/README.md):
 
 | Project | Type | Description |
 |---------|------|-------------|
-| `CHDSharpTest` | xUnit | Unit + corpus tests (4,228 tests per TFM, 30 CHD fixtures) |
-| `CHDSharpEncoderTest` | xUnit | Encoder tests (458 tests, chdman cross-validation) |
+| `CHDSharpTest` | xUnit | Unit + corpus tests (4,232 tests per TFM, 30 CHD fixtures) |
+| `CHDSharpEncoderTest` | xUnit | Encoder tests (459 tests, chdman cross-validation) |
 | `CHDSharpBattleTest` | Console | Battle harness: 3,174/3,174 (synthetic) + 3003/3003 (real-world) checks vs `chdman` |
 | `CHDSharpTester` | WPF | Interactive batch verification against `chdman` |
 | `CHDSharpTestDataGeneration` | Console | Deterministic corpus generator |

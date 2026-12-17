@@ -14,7 +14,7 @@
 
 **xUnit unit and corpus test suite for CHDSharp — tests header parsing, CRC checksums, and full decompression against a deterministic 30-file CHD corpus (V1–V5, all codecs).**
 
-> **v1.7.5** - targets `net8.0` / `net9.0` / `net10.0` / `net11.0`. 4,228 library tests + 458 encoder tests per target framework (18,744 across all four TFMs); CI quick battle harness passed vs `chdman` 0.289; solution clean under `jb inspectcode`. Adds sequential CUE/GDI track numbering parity (including gapped-metadata regression tests) and parallel concurrent `COMPRESSION_SELF` reads.
+> **v1.7.6** - targets `net8.0` / `net9.0` / `net10.0` / `net11.0`. 4,232 library tests + 459 encoder tests per target framework (18,764 across all four TFMs); full battle harness passed vs `chdman` 0.289; solution clean under `jb inspectcode`. Adds FLAC Rice/bit-writer and pooled zlib state regression tests.
 
 ---
 

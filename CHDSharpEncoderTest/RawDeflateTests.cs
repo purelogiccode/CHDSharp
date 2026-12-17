@@ -100,4 +100,22 @@ public class RawDeflateTests
         var ratio = (double)compressed.Length / data.Length;
         Assert.True(ratio < 0.01); // highly compressible
     }
+
+    [Fact]
+    public void RepeatedCompression_TreeLengthOverflow_ReusesPooledStateSafely()
+    {
+        // This 18,816-byte block drives zlib's distance Huffman tree to the 15-bit limit
+        // (bit length overflow). GenBitLen used to leave bl_count[15] stale in the pooled
+        // DeflateState, corrupting the tree on the next compression of the same state.
+        var data = File.ReadAllBytes(
+            Path.Combine(AppContext.BaseDirectory, "TestData", "raw_deflate_tree_overflow.bin")
+        );
+
+        for (var i = 0; i < 4; i++)
+        {
+            var compressed = RawDeflate.Compress(data);
+            Assert.NotNull(compressed);
+            Assert.Equal(data, RawDeflate.Decompress(compressed, data.Length));
+        }
+    }
 }

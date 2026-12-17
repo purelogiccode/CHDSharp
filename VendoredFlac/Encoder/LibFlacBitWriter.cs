@@ -27,19 +27,30 @@ internal sealed class LibFlacBitWriter
 
     private void EnsureCapacity(int bitsToAdd)
     {
-        var neededBytes = (BitCount + bitsToAdd + 7) / 8;
+        var totalBits = (long)BitCount + bitsToAdd;
+        if (totalBits < 0 || totalBits > int.MaxValue - 7)
+            throw new InvalidOperationException("FLAC frame exceeds the supported bit-writer size.");
+
+        var neededBytes = (int)((totalBits + 7) / 8);
         if (neededBytes <= _buffer.Length)
             return;
 
         var newSize = _buffer.Length;
         while (newSize < neededBytes)
-            newSize = Math.Max(newSize * 2, 64);
+        {
+            var doubled = Math.Max((long)newSize * 2, 64);
+            newSize = (int)Math.Min(doubled, int.MaxValue);
+            if (newSize >= neededBytes)
+                break;
+        }
 
         Array.Resize(ref _buffer, newSize);
     }
 
     public void WriteZeroes(int bits)
     {
+        if (bits < 0)
+            throw new ArgumentOutOfRangeException(nameof(bits), bits, "Bit count must not be negative.");
         if (bits == 0)
             return;
 
@@ -49,6 +60,8 @@ internal sealed class LibFlacBitWriter
 
     public void WriteRawUInt32(uint value, int bits)
     {
+        if (bits is < 0 or > 32)
+            throw new ArgumentOutOfRangeException(nameof(bits), bits, "Bit count must be between 0 and 32.");
         if (bits == 0)
             return;
 
@@ -146,7 +159,7 @@ internal sealed class LibFlacBitWriter
             var folded = ((uint)v << 1) ^ (uint)(v >> 31);
             var msbs = folded >> (int)parameter;
             var lsbits = 1 + parameter;
-            var totalBits = lsbits + msbs;
+            var totalBits = (ulong)lsbits + msbs;
             var mask1 = 0xFFFFFFFFu << (int)parameter;
             var mask2 = 0xFFFFFFFFu >> (31 - (int)parameter);
             var uval = folded | mask1;
@@ -158,6 +171,10 @@ internal sealed class LibFlacBitWriter
             }
             else
             {
+                if (msbs > int.MaxValue)
+                    throw new InvalidOperationException(
+                        $"FLAC Rice code quotient is too large ({msbs} bits)."
+                    );
                 WriteZeroes((int)msbs);
                 WriteRawUInt32(uval, (int)lsbits);
             }

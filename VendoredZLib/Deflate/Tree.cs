@@ -936,7 +936,7 @@ internal static class Tree
         netUnsafe.InitBlock(
             ref netUnsafe.As<ushort, byte>(ref blCount),
             0,
-            MaxBits * sizeof(ushort)
+            (MaxBits + 1) * sizeof(ushort)
         );
 
         /* In a first pass, compute the optimal bit lengths (which may

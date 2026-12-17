@@ -21,7 +21,7 @@ The binary is named `CHDSharp` (e.g. `CHDSharp.exe` on Windows); the .NET tool c
 
 > **Companion GUI:** [CHDStudio](https://github.com/purelogiccode/CHDStudio) - cross-platform desktop app for converting, extracting, verifying and exploring CHD images, acting as the GUI companion to CHDSharp.
 
-> **v1.7.5** - `chdman` parity and performance: CUE/GDI descriptors, extracted track filenames, `%t` expansion and subcode warnings now number tracks by sequence (`index + 1`) like chdman, fixing CHDs with gapped track metadata; concurrent/async reads of `COMPRESSION_SELF` blocks decompress in parallel. Adds a reference to the companion GUI [CHDStudio](https://github.com/purelogiccode/CHDStudio). No encoder-output changes. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
+> **v1.7.6** - encoder safety fixes: FLAC Rice partition sums now accumulate in 64 bits and the bit writer rejects invalid/overflowing bit counts, preventing `IndexOutOfRangeException` on pathological or wrapped residuals; pooled zlib `DeflateState` reuse now clears all 16 `bl_count` entries, resets `pendingOutOffset` and fixes pool return accounting. Normal encoder output is unchanged. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
 
 ---
 

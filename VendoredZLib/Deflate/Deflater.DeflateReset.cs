@@ -27,6 +27,7 @@ internal static partial class Deflater
 
         var s = strm.DeflateState;
         s.Pending = 0;
+        s.PendingOutOffset = 0;
         s.PendingOut = s.PendingBuf;
 #if NET7_0_OR_GREATER
         ref var refs = ref strm.DeflateRefs;

@@ -1,5 +1,57 @@
 # CHDSharp Release Notes
 
+## CHDSharp v1.7.6
+
+Encoder safety release on top of v1.7.5. Fixes FLAC Rice-code and pooled zlib `DeflateState`
+defects that could corrupt or crash hunk compression with `IndexOutOfRangeException`
+(`Index was outside the bounds of the array.`) during `createcd` encoding. No public API
+signatures or normal encoder outputs changed.
+
+**Released:** 2026-12-17 - [NuGet](https://www.nuget.org/packages/CHDSharp/1.7.6) -
+[NuGet CLI](https://www.nuget.org/packages/CHDSharp.Cli/1.7.6) -
+[CLI bundles](https://github.com/purelogiccode/CHDSharp/releases/tag/v1.7.6)
+
+### FLAC Rice-coding safety
+
+The vendored FLAC encoder accumulated Rice partition residual sums in 32-bit integers for
+16-bit subframes. A wrapped partition sum of 0 or 1 selected Rice parameter 0 for residuals
+with a folded magnitude of `2^31` or more, and the bit writer could then receive a negative or
+overflowing bit count and index its buffer with a negative offset, throwing
+`IndexOutOfRangeException` (`Index was outside the bounds of the array.`).
+
+- `PrecomputePartitionSums` now always accumulates partition sums in 64 bits.
+- `SetPartitionedRice` computes partition bit estimates in 64 bits and saturates at
+  `uint.MaxValue` instead of wrapping.
+- `LibFlacBitWriter` rejects invalid bit counts and out-of-range Rice code quotients instead of
+  casting them to negative counts or array indices.
+
+### Pooled zlib deflate state safety
+
+`VendoredZLib` reuses pooled `DeflateState` instances across compressions. Three state fixes
+stop stale pooled state from corrupting later Huffman trees:
+
+- `Tree.GenBitLen` clears all 16 `bl_count` entries, including the 15-bit bin that was left
+  stale and could make a later tree's recompute loop walk past the heap.
+- `DeflateResetKeep` resets `PendingOutOffset` along with `Pending` and `PendingOut`.
+- `ObjectPool.Return` returns immediately after enqueuing within capacity instead of
+  decrementing the retained-item count after every enqueue.
+
+### Regression tests and verification
+
+- `RawDeflateTests.RepeatedCompression_TreeLengthOverflow_ReusesPooledStateSafely` uses the
+  committed 18,816-byte `raw_deflate_tree_overflow.bin` trigger block; repeated compressions
+  round-trip safely.
+- `VendoredFlacBitWriterTests` covers invalid writer bit counts, huge Rice codes and wrapped
+  partition sums.
+- Canonical Ape Escape (USA) and Alundra 2 (USA) `createcd` encodes remain byte-identical
+  before and after the fixes.
+- `dotnet build -c Release`: 0 warnings, 0 errors.
+- `jb inspectcode CSharp_CHDSharp.sln --severity=WARNING`: 0 findings.
+- Library tests: 4,232 passed and encoder tests: 459 passed on `net8.0`, `net9.0`, `net10.0`
+  and `net11.0` (18,764 total).
+- Full battle harness: 3,174/3,174 checks against `chdman` 0.289, byte-identical output.
+- No public API signatures changed and normal encoder output is byte-identical.
+
 ## CHDSharp v1.7.5
 
 `chdman`-parity and concurrent-read performance release on top of v1.7.4. No public API
