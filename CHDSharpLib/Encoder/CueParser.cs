@@ -650,10 +650,11 @@ public static class CueParser
 
     private static long GetFileSize(string path)
     {
-        if (!File.Exists(path))
+        var file = new FileInfo(path);
+        if (!file.Exists || file.Length == 0)
             throw new FileNotFoundException($"Couldn't find bin file [{path}]", path);
 
-        return new FileInfo(path).Length;
+        return file.Length;
     }
 
     /// <summary>

@@ -1171,6 +1171,11 @@ public static class ChdEncoder
             toc.Tracks[i] = track;
         }
 
+        if (totalFrames == 0)
+            throw new InvalidDataException(
+                "CD image contains no data (the track files are empty or shorter than one CD sector)"
+            );
+
         var logicalBytes = totalFrames * CdConstants.FrameSize;
         var framesPerHunk = (int)(hunkBytes / CdConstants.FrameSize);
 

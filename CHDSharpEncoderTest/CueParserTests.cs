@@ -366,6 +366,38 @@ public class CueParserTests : IDisposable
     }
 
     [Fact]
+    public void ZeroLengthBinFile_ThrowsFileNotFound()
+    {
+        WriteCue(
+            """
+            FILE "game.bin" BINARY
+              TRACK 01 MODE2/2352
+                INDEX 01 00:00:00
+            """
+        );
+        WriteBin(0);
+
+        var ex = Assert.Throws<FileNotFoundException>(() => Parse());
+        Assert.Contains("Couldn't find bin file", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void UnindentedLineFeedCue_IsParsed()
+    {
+        WriteFile(
+            "test.cue",
+            "FILE \"game.bin\" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n"
+        );
+        WriteBin(2352 * 8);
+
+        var toc = Parse();
+
+        var track = Assert.Single(toc.Tracks);
+        Assert.Equal(8, track.Frames);
+        Assert.Equal(CdTrackType.Mode2Raw, track.TrackType);
+    }
+
+    [Fact]
     public void WavFile_IsParsed()
     {
         WriteCue(

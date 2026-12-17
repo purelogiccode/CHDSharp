@@ -21,7 +21,7 @@ The binary is named `CHDSharp` (e.g. `CHDSharp.exe` on Windows); the .NET tool c
 
 > **Companion GUI:** [CHDStudio](https://github.com/purelogiccode/CHDStudio) - cross-platform desktop app for converting, extracting, verifying and exploring CHD images, acting as the GUI companion to CHDSharp.
 
-> **v1.7.6** - encoder safety fixes: FLAC Rice partition sums now accumulate in 64 bits and the bit writer rejects invalid/overflowing bit counts, preventing `IndexOutOfRangeException` on pathological or wrapped residuals; pooled zlib `DeflateState` reuse now clears all 16 `bl_count` entries, resets `pendingOutOffset` and fixes pool return accounting. Normal encoder output is unchanged. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
+> **v1.7.7** - CD empty-image validation: a zero-length cue/gdi track file is rejected like chdman (`Couldn't find bin file`), and `EncodeCd` refuses descriptors whose track files are empty or shorter than one CD sector instead of writing a logical-size-0 CHD with an unreadable map. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
 
 ---
 
