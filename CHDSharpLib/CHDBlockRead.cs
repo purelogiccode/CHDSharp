@@ -68,7 +68,7 @@ internal static class ChdBlockRead
                 if (me.Offset >= (ulong)chd.Map.Length)
                     return;
 
-                var self = chd.Map[me.Offset];
+                var self = me.SelfMapEntry ?? chd.Map[me.Offset];
                 me.SelfMapEntry = self;
                 switch (self.Comptype)
                 {
@@ -223,7 +223,11 @@ internal static class ChdBlockRead
                     _ => 1
                 };
             default:
-                switch (chd.Compression[(int)me.Comptype])
+                var codecIndex = (int)me.Comptype;
+                if (codecIndex < 0 || codecIndex >= chd.Compression.Length)
+                    return 1;
+
+                switch (chd.Compression[codecIndex])
                 {
                     case ChdCodec.Lzma:
                         return 23;
@@ -513,6 +517,17 @@ internal static class ChdBlockRead
             case CompressionType.Compressionself:
             {
                 var self = mapEntry.SelfMapEntry;
+                var hops = 0;
+                while (self is { Comptype: CompressionType.Compressionself })
+                {
+                    self = self.SelfMapEntry;
+                    if (++hops > 1_000_000)
+                    {
+                        ChdDiagnostics.SetDetail("self-reference chain cycle or excessive depth");
+                        return ChdError.Chderrinvaliddata;
+                    }
+                }
+
                 if (self is null)
                 {
                     ChdDiagnostics.SetDetail(

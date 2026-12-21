@@ -36,7 +36,15 @@ public sealed class AvHuffCodec : IChdCodec
         var samples = (uint)((data[6] << 8) | data[7]);
         var width = (uint)((data[8] << 8) | data[9]);
         var height = (uint)((data[10] << 8) | data[11]);
-        var rawFrameSize = AvHuffEncoder.RawDataSize(width, height, channels, samples);
+        uint rawFrameSize;
+        try
+        {
+            rawFrameSize = AvHuffEncoder.RawDataSize(width, height, channels, samples);
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
         if (rawFrameSize > 0 && data.Length > rawFrameSize)
         {
             var hasTrailingData = false;
@@ -58,7 +66,7 @@ public sealed class AvHuffCodec : IChdCodec
         {
             length = encoder.EncodeData(data, dest);
         }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return null;
         }

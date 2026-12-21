@@ -58,7 +58,7 @@ public static partial class ChdReaders
     )
     {
         // extract info from the header
-        if (buffInLength < 8)
+        if (buffInLength < 12 || buffOutLength < 12 || buffOut.Length < buffOutLength)
             return ChdError.Chderrinvaliddata;
 
         uint metaDataLength = buffIn[0];
@@ -71,12 +71,11 @@ public static partial class ChdReaders
         if (audioChannels > 16)
             return ChdError.Chderrinvaliddata;
 
-        var sourceTotalSize = 10 + 2 * audioChannels;
-        // validate that the sizes make sense
-        if (buffInLength < sourceTotalSize)
+        var headerSize = 10 + 2 * audioChannels;
+        if (buffInLength < headerSize)
             return ChdError.Chderrinvaliddata;
 
-        sourceTotalSize += metaDataLength;
+        var sourceTotalSize = (ulong)headerSize + metaDataLength;
 
         uint audioHuffmanTreeSize = buffIn.ReadUInt16Be(8);
         if (audioHuffmanTreeSize != 0xffff)
@@ -89,7 +88,15 @@ public static partial class ChdReaders
             sourceTotalSize += audioChannelCompressedSize[chnum]!.Value;
         }
 
-        if (sourceTotalSize > buffInLength)
+        if (sourceTotalSize > (ulong)buffInLength)
+            return ChdError.Chderrinvaliddata;
+
+        var requiredOutput =
+            12UL
+            + metaDataLength
+            + (ulong)audioChannels * audioSamplesPerBlock * 2
+            + (ulong)videoWidth * videoHeight * 2;
+        if (requiredOutput > (ulong)buffOutLength)
             return ChdError.Chderrinvaliddata;
 
         // starting offsets of source data
@@ -136,6 +143,7 @@ public static partial class ChdReaders
                 audioChannels,
                 audioSamplesPerBlock,
                 buffIn,
+                buffInLength,
                 buffInIndex,
                 audioHuffmanTreeSize,
                 audioChannelCompressedSize,
@@ -185,6 +193,7 @@ public static partial class ChdReaders
         uint channels,
         uint samples,
         byte[] buffIn,
+        int buffInLength,
         uint buffInOffset,
         uint treesize,
         uint?[] audioChannelCompressedSize,
@@ -193,6 +202,8 @@ public static partial class ChdReaders
         ChdCodecState codec
     )
     {
+        if (treesize != 0 && treesize != 0xffff && (ulong)buffInOffset + treesize > (ulong)buffInLength)
+            return ChdError.Chderrinvaliddata;
         // if the tree size is 0xffff, the streams are FLAC-encoded
         if (treesize == 0xffff)
         {
@@ -214,6 +225,8 @@ public static partial class ChdReaders
             {
                 // extract the size of this channel
                 var sourceSize = audioChannelCompressedSize[channelNumber] ?? 0;
+                if ((ulong)buffInOffset + sourceSize > (ulong)buffInLength)
+                    return ChdError.Chderrinvaliddata;
 
                 var curdest = audioChannelDestStart[channelNumber];
                 if (curdest != null)
@@ -224,8 +237,9 @@ public static partial class ChdReaders
                     var inPos = (int)buffInOffset;
                     var channelEnd = (int)(buffInOffset + sourceSize);
                     var outPos = (int)audioChannelDestStart[channelNumber]!.Value;
+                    var outEnd = outPos + blockSize;
 
-                    while (outPos < blockSize + audioChannelDestStart[channelNumber])
+                    while (outPos < outEnd)
                     {
                         if (inPos >= channelEnd)
                             break;
@@ -248,24 +262,21 @@ public static partial class ChdReaders
                                 audioBuffer,
                                 (int)codec.AvhuffAudioDecoder.Remaining
                             );
-                            Array.Copy(
-                                audioBuffer.Bytes,
-                                0,
-                                buffOut,
-                                outPos,
-                                audioBuffer.ByteLength
-                            );
-                            outPos += audioBuffer.ByteLength;
+                            var byteLength = audioBuffer.ByteLength;
+                            if (byteLength > outEnd - outPos)
+                                return ChdError.Chderrinvaliddata;
+
+                            Array.Copy(audioBuffer.Bytes, 0, buffOut, outPos, byteLength);
+                            outPos += byteLength;
                         }
 
                         inPos += read;
                     }
 
-                    for (
-                        var i = (int)audioChannelDestStart[channelNumber]!.Value;
-                        i < blockSize + audioChannelDestStart[channelNumber]!.Value;
-                        i += 2
-                    )
+                    if (outPos != outEnd)
+                        return ChdError.Chderrinvaliddata;
+
+                    for (var i = (int)audioChannelDestStart[channelNumber]!.Value; i < outEnd; i += 2)
                         (buffOut[i], buffOut[i + 1]) = (buffOut[i + 1], buffOut[i]);
                 }
 
@@ -309,6 +320,10 @@ public static partial class ChdReaders
         {
             // only process if the data is requested
             var curdest = audioChannelDestStart[chnum];
+            var sourceSize = audioChannelCompressedSize[chnum]!.Value;
+            if ((ulong)buffInOffset + sourceSize > (ulong)buffInLength)
+                return ChdError.Chderrinvaliddata;
+
             if (curdest != null)
             {
                 var prevsample = 0;
@@ -316,6 +331,9 @@ public static partial class ChdReaders
                 // if no huffman length, just copy the data
                 if (treesize == 0)
                 {
+                    if ((ulong)samples * 2 > (ulong)buffInLength - buffInOffset)
+                        return ChdError.Chderrinvaliddata;
+
                     var cursource = buffInOffset;
                     for (var sampnum = 0; sampnum < samples; sampnum++)
                     {
@@ -384,6 +402,9 @@ public static partial class ChdReaders
         // below. Any other value means an encoding we don't recognise.
         // (Note: libchdr 0.3.0 does not implement AVHuff at all, so there is no
         // additional "lossy" path to port - this is already the complete decode.)
+        if (buffInLength <= 0)
+            return ChdError.Chderrinvaliddata;
+
         if ((buffIn[buffInOffset] & 0x80) == 0)
             return ChdError.Chderrinvaliddata;
 

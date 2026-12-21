@@ -78,16 +78,38 @@ public static class TocParser
                     {
                         var offsetToken = tokens[tokenIndex++];
                         if (offsetToken.StartsWith('#'))
+                        {
                             // decimal byte offset
-                            fileOffset = long.Parse(
-                                offsetToken.AsSpan(1),
-                                CultureInfo.InvariantCulture
-                            );
+                            if (
+                                !long.TryParse(
+                                    offsetToken.AsSpan(1),
+                                    NumberStyles.None,
+                                    CultureInfo.InvariantCulture,
+                                    out fileOffset
+                                )
+                            )
+                                throw new InvalidDataException(
+                                    $"Invalid TOC byte offset [{offsetToken}]"
+                                );
+                        }
                         else if (char.IsDigit(offsetToken[0]))
+                        {
                             // MSF offset in bytes
-                            fileOffset =
-                                (long)CueParser.ParseMsfToFrames(offsetToken)
-                                * (track.DataSize + track.SubSize);
+                            try
+                            {
+                                fileOffset = checked(
+                                    (long)CueParser.ParseMsfToFrames(offsetToken)
+                                        * (track.DataSize + track.SubSize)
+                                );
+                            }
+                            catch (OverflowException ex)
+                            {
+                                throw new InvalidDataException(
+                                    $"TOC offset [{offsetToken}] is out of range",
+                                    ex
+                                );
+                            }
+                        }
                     }
 
                     track.FileOffset = fileOffset;
@@ -100,7 +122,21 @@ public static class TocParser
                         if (tokenIndex < tokens.Count && char.IsDigit(tokens[tokenIndex][0]))
                         {
                             // the previous token was an offset, this one is the length
-                            fileOffset += (long)frames * (track.DataSize + track.SubSize);
+                            try
+                            {
+                                fileOffset = checked(
+                                    fileOffset
+                                        + (long)frames * (track.DataSize + track.SubSize)
+                                );
+                            }
+                            catch (OverflowException ex)
+                            {
+                                throw new InvalidDataException(
+                                    $"TOC offset for track {track.Number} is out of range",
+                                    ex
+                                );
+                            }
+
                             track.FileOffset = fileOffset;
                             frames = CueParser.ParseMsfToFrames(tokens[tokenIndex]);
                         }
@@ -108,7 +144,13 @@ public static class TocParser
                     else if (trackIndex == 0 && track.FileOffset != 0)
                     {
                         // the 1st track might have a length with no offset
-                        frames = (int)(track.FileOffset / (track.DataSize + track.SubSize));
+                        var derived = track.FileOffset / (track.DataSize + track.SubSize);
+                        if (derived > int.MaxValue)
+                            throw new InvalidDataException(
+                                $"TOC track {track.Number} frame count exceeds the supported maximum"
+                            );
+
+                        frames = (int)derived;
                         track.FileOffset = 0;
                     }
 
@@ -120,6 +162,11 @@ public static class TocParser
                 {
                     if (tokens.Count < 2)
                         throw new InvalidDataException($"Malformed TRACK command: {rawLine}");
+
+                    if (tracks.Count >= CdConstants.MaxTracks)
+                        throw new InvalidDataException(
+                            $"TOC contains more than {CdConstants.MaxTracks} tracks"
+                        );
 
                     var track = new CdTrack
                     {

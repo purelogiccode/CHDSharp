@@ -71,9 +71,18 @@ public static class MapCompressor
             huff.CountSymbol(sym);
         huff.BuildTree();
 
+        var bitsPerHunk = Math.Max(Math.Max(lengthBits + 16, selfBits), parentBits);
         var nbitsNeeded =
-            8 * 16
-            + (12 + Math.Max(Math.Max(lengthBits + 16, selfBits), parentBits)) * (int)hunkCount;
+            128L + (12L + bitsPerHunk) * hunkCount;
+        if (nbitsNeeded > int.MaxValue - 256L)
+            throw new InvalidDataException(
+                $"Hunk map is too large to encode ({hunkCount} hunks)."
+            );
+
+        if (hunkCount > int.MaxValue / 12)
+            throw new InvalidDataException(
+                $"Hunk map is too large to encode ({hunkCount} hunks)."
+            );
 
         // chdman's compress_v5_map allocates exactly nbits_needed/8 + 1 bytes INCLUDING the
         // 16-byte map header and bitstreams over the tail. That estimate under-sizes the
@@ -87,7 +96,7 @@ public static class MapCompressor
         // its own file (upstream bug, hit e.g. by single-hunk images at hunk sizes
         // 18816/19584/65536); in that case we fall back to the full bitstream so the output
         // stays verifiable — a deliberate, documented divergence from a corrupt reference.
-        var mapAllocation = nbitsNeeded / 8 + 1;
+        var mapAllocation = (int)(nbitsNeeded / 8 + 1);
         var payloadBytes = mapAllocation - 16;
 
         // pass 1: chdman-sized fixed buffer (drops overflow, counts it)
@@ -99,7 +108,7 @@ public static class MapCompressor
         if (compressedDataLen > payloadBytes)
         {
             // pass 2: clipping would corrupt the map — emit the full bitstream instead
-            bs = new BitStreamOut(nbitsNeeded / 8 + 1 + 256);
+            bs = new BitStreamOut((int)(nbitsNeeded / 8 + 1 + 256));
             firstOffset = WriteMapPayload(bs);
             compressedDataLen = bs.Flush();
             compressed = new byte[16 + compressedDataLen];

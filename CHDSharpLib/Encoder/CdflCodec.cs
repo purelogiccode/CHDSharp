@@ -41,9 +41,22 @@ public sealed class CdflCodec : IChdCodec
         _framesPerHunk = (int)(hunkBytes / CdConstants.FrameSize);
         _dataBytes = _framesPerHunk * CdConstants.MaxSectorData;
         _subcodeBytes = _framesPerHunk * CdConstants.MaxSubcodeData;
-        _blockSize = _dataBytes / 4;
+        var samplesPerCh = _dataBytes / 4;
+        _blockSize = samplesPerCh;
         while (_blockSize > CdConstants.MaxSectorData)
             _blockSize /= 2;
+
+        if (_blockSize >= 16 && samplesPerCh % _blockSize != 0)
+        {
+            for (var candidate = _blockSize; candidate >= 16; candidate--)
+            {
+                if (samplesPerCh % candidate == 0)
+                {
+                    _blockSize = candidate;
+                    break;
+                }
+            }
+        }
 
         _leBuffer = new byte[_dataBytes];
         // Worst case: fixed/verbatim subframes; reserve room for the frame metadata of every
@@ -57,6 +70,9 @@ public sealed class CdflCodec : IChdCodec
     /// <inheritdoc />
     public byte[]? Compress(byte[] data)
     {
+        if (_blockSize < 16 || _dataBytes / 4 % _blockSize != 0)
+            return null;
+
         // deinterleave the frames: the CHD hunk interleaves data and subcode per frame
         // ([2352 data][96 subcode] per frame); FLAC sees the data portion and zlib the
         // subcode portion, each contiguous (mirrors MAME's chd_cd_flac_compressor)

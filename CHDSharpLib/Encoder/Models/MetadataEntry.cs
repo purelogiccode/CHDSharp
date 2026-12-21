@@ -18,6 +18,12 @@ public class MetadataEntry
     /// <summary>Serializes the entry as a 16-byte big-endian header followed by the payload.</summary>
     public byte[] Serialize()
     {
+        if (Payload.Length > 0x00FFFFFF)
+            throw new ArgumentException(
+                $"Metadata payload is too large ({Payload.Length} bytes; maximum is 16,777,215).",
+                nameof(Payload)
+            );
+
         var w = new BigEndianWriter(MetadataWriter.MetadataHeaderSize + Payload.Length);
         w.WriteU32(Tag);
         w.WriteU8(Flags);

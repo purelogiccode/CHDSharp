@@ -252,6 +252,8 @@ public sealed class AviReader : IDisposable
                 {
                     case ChunkTypeList:
                     {
+                        if (size < 4 || dataPos + size > bodyEnd)
+                            throw new InvalidDataException("Corrupt AVI LIST chunk");
                         ReadOnlySpan<byte> listHeader = ReadAt(dataPos, 4);
                         var listType2 = BinaryPrimitives.ReadUInt32LittleEndian(listHeader);
                         switch (listType2)
@@ -272,6 +274,8 @@ public sealed class AviReader : IDisposable
                         break;
                     }
                     case ChunkIdx1 when firstMoviData >= 0:
+                        if (dataPos + size > bodyEnd)
+                            throw new InvalidDataException("Corrupt AVI idx1 chunk");
                         ParseIdx1(dataPos, size, firstMoviData);
                         break;
                 }
@@ -358,6 +362,9 @@ public sealed class AviReader : IDisposable
                     switch (stream.Type)
                     {
                         case StreamTypeVids:
+                            if (chunkSize < 20 || data.Length < 20)
+                                throw new InvalidDataException("Truncated AVI video format chunk");
+
                             stream.Width = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[4..]);
                             stream.Height = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[8..]);
                             stream.Format = BinaryPrimitives.ReadUInt32LittleEndian(data[16..]);
@@ -380,6 +387,9 @@ public sealed class AviReader : IDisposable
     /// <summary>Parses the 'idx1' index; offsets are relative to the first 'movi' data start.</summary>
     private void ParseIdx1(long pos, long size, long moviDataBase)
     {
+        if (size < 0 || size > int.MaxValue || pos < 0 || pos > _file.Length - size)
+            throw new InvalidDataException("Corrupt AVI idx1 chunk size");
+
         ReadOnlySpan<byte> data = ReadAt(pos, (int)size);
         var entries = data.Length / 16;
         for (var e = 0; e < entries; e++)
@@ -388,6 +398,8 @@ public sealed class AviReader : IDisposable
             var chunkId = BinaryPrimitives.ReadUInt32LittleEndian(data[baseIdx..]);
             var offset = BinaryPrimitives.ReadUInt32LittleEndian(data[(baseIdx + 8)..]);
             var chunkSize = BinaryPrimitives.ReadUInt32LittleEndian(data[(baseIdx + 12)..]);
+            if (chunkSize > int.MaxValue - 8)
+                continue;
 
             var streamNum =
                 (int)(((chunkId >> 8) & 0xff) - '0') + 10 * (int)((chunkId & 0xff) - '0');
@@ -410,6 +422,8 @@ public sealed class AviReader : IDisposable
             ReadOnlySpan<byte> header = ReadAt(pos, 8);
             var chunkId = BinaryPrimitives.ReadUInt32LittleEndian(header);
             var chunkSize = BinaryPrimitives.ReadUInt32LittleEndian(header[4..]);
+            if (chunkSize > int.MaxValue - 8 || chunkSize > (ulong)(end - pos - 8))
+                throw new InvalidDataException("Corrupt AVI movi chunk");
 
             var streamNum =
                 (int)(((chunkId >> 8) & 0xff) - '0') + 10 * (int)((chunkId & 0xff) - '0');

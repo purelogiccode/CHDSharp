@@ -99,7 +99,7 @@ public static class ChdHeaders
                     // V1-V4 SELF entries store the source hunk's file offset + length;
                     // V5 SELF entries carry the source hunk index with length 0, so they are
                     // already skipped above (and their indexes are validated by LinkSelfBlocks).
-                    if (me.Offset + me.Length > fileLength)
+                    if (me.Offset > fileLength || me.Length > fileLength - me.Offset)
                         return ChdError.Chderrinvaliddata;
 
                     break;
@@ -121,9 +121,26 @@ public static class ChdHeaders
             chd.Blocksize == 0
             || chd.Blocksize > MaxHunkBytes
             || chd.Totalbytes > MaxLogicalBytes
+            || chd.Totalblocks == 0
             || chd.Unitbytes == 0
+            || chd.Unitbytes > chd.Blocksize
+            || chd.Blocksize % chd.Unitbytes != 0
+            || (chd.Md5 != null && chd.Md5.Length != 16)
+            || (chd.Parentmd5 != null && chd.Parentmd5.Length != 16)
+            || (chd.Sha1 != null && chd.Sha1.Length != 20)
+            || (chd.Rawsha1 != null && chd.Rawsha1.Length != 20)
+            || (chd.Parentsha1 != null && chd.Parentsha1.Length != 20)
         )
             return ChdError.Chderrinvaliddata;
+
+        // CD codecs operate on whole 2448-byte frames; a smaller/non-multiple hunk would leave
+        // the tail of the destination buffer unwritten while still reporting success.
+        foreach (var codec in chd.Compression)
+            if (
+                codec is ChdCodec.Cdzlib or ChdCodec.Cdlzma or ChdCodec.Cdflac or ChdCodec.Cdzstd
+                && chd.Blocksize % ChdReaders.CdFrameSize != 0
+            )
+                return ChdError.Chderrinvaliddata;
 
         // Default the compressed-hunk cap to 2x the hunk size if not explicitly set.
         if (chd.MaxCompressedBlockCap == 0)
@@ -134,6 +151,15 @@ public static class ChdHeaders
             return ChdError.Chderrinvaliddata;
 
         return ChdError.Chderrnone;
+    }
+
+    private static byte[] ReadRequired(BinaryReader br, int count)
+    {
+        var data = br.ReadBytes(count);
+        if (data.Length != count)
+            throw new EndOfStreamException("Truncated CHD header");
+
+        return data;
     }
 
     /// <summary>Reads and parses a V1 CHD header from the stream.</summary>
@@ -157,16 +183,31 @@ public static class ChdHeaders
         chd.ObsoleteCylinders = br.ReadUInt32Be();
         chd.ObsoleteHeads = br.ReadUInt32Be();
         chd.ObsoleteSectors = br.ReadUInt32Be();
-        chd.Md5 = br.ReadBytes(16);
-        chd.Parentmd5 = br.ReadBytes(16);
+        chd.Md5 = ReadRequired(br, 16);
+        chd.Parentmd5 = ReadRequired(br, 16);
 
         const int hardDiskSectorSize = 512;
-        chd.Totalbytes =
-            (ulong)chd.ObsoleteCylinders
-            * chd.ObsoleteHeads
-            * chd.ObsoleteSectors
-            * hardDiskSectorSize;
-        chd.Blocksize = chd.ObsoleteHunksize * hardDiskSectorSize;
+        try
+        {
+            checked
+            {
+                chd.Totalbytes =
+                    (ulong)chd.ObsoleteCylinders
+                    * chd.ObsoleteHeads
+                    * chd.ObsoleteSectors
+                    * hardDiskSectorSize;
+            }
+        }
+        catch (OverflowException)
+        {
+            return ChdError.Chderrinvaliddata;
+        }
+
+        var blocksize64 = (ulong)chd.ObsoleteHunksize * hardDiskSectorSize;
+        if (blocksize64 > uint.MaxValue)
+            return ChdError.Chderrinvaliddata;
+
+        chd.Blocksize = (uint)blocksize64;
         chd.Unitbytes = chd.Blocksize;
 
         if (
@@ -233,13 +274,31 @@ public static class ChdHeaders
         chd.ObsoleteCylinders = br.ReadUInt32Be();
         chd.ObsoleteHeads = br.ReadUInt32Be();
         chd.ObsoleteSectors = br.ReadUInt32Be();
-        chd.Md5 = br.ReadBytes(16);
-        chd.Parentmd5 = br.ReadBytes(16);
+        chd.Md5 = ReadRequired(br, 16);
+        chd.Parentmd5 = ReadRequired(br, 16);
         var seclen = br.ReadUInt32Be(); // bytes per sector (added in V2)
 
-        chd.Totalbytes =
-            (ulong)chd.ObsoleteCylinders * chd.ObsoleteHeads * chd.ObsoleteSectors * seclen;
-        chd.Blocksize = chd.ObsoleteHunksize * seclen;
+        if (seclen == 0)
+            return ChdError.Chderrinvaliddata;
+
+        try
+        {
+            checked
+            {
+                chd.Totalbytes =
+                    (ulong)chd.ObsoleteCylinders * chd.ObsoleteHeads * chd.ObsoleteSectors * seclen;
+            }
+        }
+        catch (OverflowException)
+        {
+            return ChdError.Chderrinvaliddata;
+        }
+
+        var blocksize64 = (ulong)chd.ObsoleteHunksize * seclen;
+        if (blocksize64 > uint.MaxValue)
+            return ChdError.Chderrinvaliddata;
+
+        chd.Blocksize = (uint)blocksize64;
         chd.Unitbytes = chd.Blocksize;
 
         if (
@@ -308,12 +367,13 @@ public static class ChdHeaders
         chd.Totalbytes = br.ReadUInt64Be(); // total byte size of the image
         chd.Metaoffset = br.ReadUInt64Be();
 
-        chd.Md5 = br.ReadBytes(16);
-        chd.Parentmd5 = br.ReadBytes(16);
+        chd.Md5 = ReadRequired(br, 16);
+        chd.Parentmd5 = ReadRequired(br, 16);
         chd.Blocksize = br.ReadUInt32Be(); // length of a CHD Block
         chd.Unitbytes = chd.Blocksize;
-        chd.Rawsha1 = br.ReadBytes(20);
-        chd.Parentsha1 = br.ReadBytes(20);
+        chd.Rawsha1 = ReadRequired(br, 20);
+        chd.Sha1 = (byte[])chd.Rawsha1.Clone();
+        chd.Parentsha1 = ReadRequired(br, 20);
 
         // The raw map is stored inline (16 bytes per entry) and must physically fit in
         // the file; a corrupted Totalblocks would otherwise allocate a multi-GB array
@@ -367,9 +427,9 @@ public static class ChdHeaders
 
         chd.Blocksize = br.ReadUInt32Be(); // length of a CHD Block
         chd.Unitbytes = chd.Blocksize;
-        chd.Sha1 = br.ReadBytes(20);
-        chd.Parentsha1 = br.ReadBytes(20);
-        chd.Rawsha1 = br.ReadBytes(20);
+        chd.Sha1 = ReadRequired(br, 20);
+        chd.Parentsha1 = ReadRequired(br, 20);
+        chd.Rawsha1 = ReadRequired(br, 20);
 
         // The raw map is stored inline (16 bytes per entry) and must physically fit in
         // the file; a corrupted Totalblocks would otherwise allocate a multi-GB array
@@ -422,11 +482,26 @@ public static class ChdHeaders
         chd.Blocksize = br.ReadUInt32Be(); // length of a CHD Hunk (Block)
         var unitbytes = br.ReadUInt32Be();
         chd.Unitbytes = unitbytes;
-        chd.Rawsha1 = br.ReadBytes(20);
-        chd.Sha1 = br.ReadBytes(20);
-        chd.Parentsha1 = br.ReadBytes(20);
+        chd.Rawsha1 = ReadRequired(br, 20);
+        chd.Sha1 = ReadRequired(br, 20);
+        chd.Parentsha1 = ReadRequired(br, 20);
 
-        chd.Totalblocks = (uint)((chd.Totalbytes + chd.Blocksize - 1) / chd.Blocksize);
+        if (
+            chd.Blocksize == 0
+            || chd.Blocksize > MaxHunkBytes
+            || unitbytes == 0
+            || unitbytes > chd.Blocksize
+            || chd.Blocksize % unitbytes != 0
+        )
+            return ChdError.Chderrinvaliddata;
+
+        var totalBlocks64 =
+            chd.Totalbytes / chd.Blocksize
+            + (chd.Totalbytes % chd.Blocksize != 0 ? 1UL : 0UL);
+        if (totalBlocks64 == 0 || totalBlocks64 > uint.MaxValue)
+            return ChdError.Chderrinvaliddata;
+
+        chd.Totalblocks = (uint)totalBlocks64;
 
         var chdCompressed = chd.Compression[0] != ChdCodec.None;
         chd.UncompressedMap = !chdCompressed;

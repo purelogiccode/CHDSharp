@@ -179,29 +179,66 @@ public sealed class ChdImageStream : Stream
                 )
                 : (ulong)offset,
             SeekOrigin.Current => offset < 0
-                ? -(long)_position < offset
-                    ? throw new ArgumentOutOfRangeException(
-                        nameof(offset),
-                        "Seek before beginning of stream."
-                    )
-                    : _position - (ulong)-offset
-                : _position + (ulong)offset,
+                ? SeekRelativeBackward(offset, _position)
+                : SeekRelativeForward(offset, _position),
             SeekOrigin.End => offset > 0
                 ? throw new ArgumentOutOfRangeException(
                     nameof(offset),
                     "Seek offset cannot be positive from end."
                 )
-                : (ulong)-offset > _chd.TotalBytes
-                    ? throw new ArgumentOutOfRangeException(
-                        nameof(offset),
-                        "Seek before beginning of stream."
-                    )
-                    : _chd.TotalBytes - (ulong)-offset,
+                : SeekBackwardFromEnd(offset, _chd.TotalBytes),
             _ => throw new ArgumentException("Invalid SeekOrigin.", nameof(origin))
         };
 
+        if (newPos > long.MaxValue)
+            throw new ArgumentOutOfRangeException(
+                nameof(offset),
+                "Seek position exceeds the maximum supported stream position."
+            );
+
         _position = newPos;
         return (long)_position;
+
+        static ulong Magnitude(long negativeOffset)
+        {
+            return (ulong)(-(negativeOffset + 1)) + 1UL;
+        }
+
+        static ulong SeekRelativeBackward(long offset, ulong position)
+        {
+            var magnitude = Magnitude(offset);
+            if (magnitude > position)
+                throw new ArgumentOutOfRangeException(
+                    nameof(offset),
+                    "Seek before beginning of stream."
+                );
+
+            return position - magnitude;
+        }
+
+        static ulong SeekRelativeForward(long offset, ulong position)
+        {
+            var newPosition = position + (ulong)offset;
+            if (newPosition < position || newPosition > long.MaxValue)
+                throw new ArgumentOutOfRangeException(
+                    nameof(offset),
+                    "Seek position exceeds the maximum supported stream position."
+                );
+
+            return newPosition;
+        }
+
+        static ulong SeekBackwardFromEnd(long offset, ulong totalBytes)
+        {
+            var magnitude = Magnitude(offset);
+            if (magnitude > totalBytes)
+                throw new ArgumentOutOfRangeException(
+                    nameof(offset),
+                    "Seek before beginning of stream."
+                );
+
+            return totalBytes - magnitude;
+        }
     }
 
     /// <inheritdoc />

@@ -304,10 +304,22 @@ public static partial class ChdReaders
         ChdCodecState codec
     )
     {
+        if (buffInLength <= 0 || buffIn.Length == 0 || buffOutLength < 0)
+            return ChdError.Chderrinvaliddata;
+
         var endianType = buffIn[0];
         //CHD adds a leading char to indicate endian. Not part of the flac format.
         var swapEndian = endianType == 'B'; //'L'ittle / 'B'ig
-        return Flac(buffIn, 1, buffInLength, buffOut, buffOutLength, swapEndian, codec, out _);
+        return Flac(
+            buffIn,
+            1,
+            Math.Min(buffInLength, buffIn.Length),
+            buffOut,
+            Math.Min(buffOutLength, buffOut.Length),
+            swapEndian,
+            codec,
+            out _
+        );
     }
 
     private static ChdError Flac(
@@ -363,32 +375,29 @@ public static partial class ChdReaders
                 return ChdError.Chderrinvaliddata;
             }
 
-            try
-            {
-                Array.Copy(
-                    codec.FlacAudioBuffer.Bytes,
-                    0,
-                    buffOut,
-                    dstPos,
-                    codec.FlacAudioBuffer.ByteLength
-                );
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            var byteLength = codec.FlacAudioBuffer.ByteLength;
+            if (byteLength < 0 || byteLength > buffOutLength - dstPos)
             {
                 ChdDiagnostics.SetDetail(
-                    $"flac frame produced {codec.FlacAudioBuffer.ByteLength} bytes at output offset {dstPos} of {buffOutLength}-byte buffer: {ex.Message}"
+                    $"flac frame produced {byteLength} bytes at output offset {dstPos} of {buffOutLength}-byte buffer"
                 );
                 return ChdError.Chderrinvaliddata;
             }
 
-            dstPos += codec.FlacAudioBuffer.ByteLength;
+            Array.Copy(codec.FlacAudioBuffer.Bytes, 0, buffOut, dstPos, byteLength);
+            dstPos += byteLength;
             srcPos += read;
         }
 
         //Nanook - hack to support 16bit byte flipping - tested passes hunk CRC test
         if (swapEndian)
+        {
+            if (buffOutLength % 2 != 0)
+                return ChdError.Chderrinvaliddata;
+
             for (var i = 0; i < buffOutLength; i += 2)
                 (buffOut[i], buffOut[i + 1]) = (buffOut[i + 1], buffOut[i]);
+        }
 
         return ChdError.Chderrnone;
     }

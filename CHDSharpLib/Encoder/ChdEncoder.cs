@@ -253,7 +253,22 @@ public static class ChdEncoder
             throw new ArgumentException("CHS geometry values must be greater than zero");
         ValidateHunkSize(hunkBytes, sectorSize);
 
-        var totalBytes = (ulong)cylinders * heads * sectors * sectorSize;
+        ulong totalBytes;
+        try
+        {
+            checked
+            {
+                totalBytes = (ulong)cylinders * heads * sectors * sectorSize;
+            }
+        }
+        catch (OverflowException ex)
+        {
+            throw new ArgumentException(
+                "CHS geometry produces a byte size that overflows",
+                nameof(cylinders),
+                ex
+            );
+        }
 
         // Build metadata with explicit CHS geometry
         var metadataEntries = new List<MetadataEntry>();
@@ -359,17 +374,28 @@ public static class ChdEncoder
             if (totalFrames == 0)
                 throw new InvalidDataException("AVI file contains no video frames");
 
-            var start = (ulong)Math.Max(0, inputStartFrame);
-            var end = inputLengthFrames is { } len ? start + (ulong)Math.Max(0, len) : totalFrames;
+            if (inputStartFrame < 0 || inputLengthFrames is < 0)
+                throw new ArgumentException("Input start frame and length must not be negative");
+
+            var start = (ulong)inputStartFrame;
             if (start >= totalFrames)
                 throw new InvalidDataException(
                     $"Input start frame ({start}) is beyond end of input ({totalFrames})"
                 );
 
-            if (end > totalFrames)
-                throw new InvalidDataException(
-                    $"Input length is larger than available input from start offset ({totalFrames - start} frames)"
-                );
+            if (inputLengthFrames.HasValue && inputLengthFrames.Value == 0)
+                throw new InvalidDataException("Input length must be greater than zero");
+
+            var end = totalFrames;
+            if (inputLengthFrames is { } len)
+            {
+                if ((ulong)len > totalFrames - start)
+                    throw new InvalidDataException(
+                        $"Input length is larger than available input from start offset ({totalFrames - start} frames)"
+                    );
+
+                end = start + (ulong)len;
+            }
 
             if (interlaced)
             {
@@ -409,9 +435,16 @@ public static class ChdEncoder
 
             // chdman.cpp:2357 parse_hunk_size for createld: required=bytesPerFrame default=bytesPerFrame, with parent inheritance
             ChdHeaderInfo? parentHdrLd = null;
-            if (options?.ParentPath is { Length: > 0 } ppLd && File.Exists(ppLd))
-                if (Chd.ReadHeader(ppLd, out var phLd) == ChdError.Chderrnone)
-                    parentHdrLd = phLd;
+            if (options?.ParentPath is { Length: > 0 } ppLd)
+            {
+                var phErr = File.Exists(ppLd)
+                    ? Chd.ReadHeader(ppLd, out parentHdrLd)
+                    : ChdError.Chderrfilenotfound;
+                if (phErr != ChdError.Chderrnone || parentHdrLd == null)
+                    throw new InvalidDataException(
+                        $"Unable to open output parent CHD '{ppLd}' ({phErr.GetMessage()})"
+                    );
+            }
 
             var hunkExplicitLd = hunkBytes != 0;
             if (hunkExplicitLd && parentHdrLd != null && parentHdrLd.HunkBytes != hunkBytes)
@@ -444,16 +477,32 @@ public static class ChdEncoder
                 );
 
             var frames = end - start;
-            var logicalBytes = frames * hunkBytes;
+            if (frames == 0)
+                throw new InvalidDataException("Laserdisc input contains no frames");
+
+            ulong logicalBytes;
+            try
+            {
+                checked
+                {
+                    logicalBytes = frames * hunkBytes;
+                }
+            }
+            catch (OverflowException ex)
+            {
+                throw new InvalidDataException("Laserdisc byte size overflows", ex);
+            }
+
+            if (logicalBytes / hunkBytes > uint.MaxValue)
+                throw new InvalidDataException("Laserdisc hunk count exceeds the supported maximum");
+
             var hunkCount = (uint)(logicalBytes / hunkBytes);
-            if (hunkCount == 0)
-                hunkCount = 1;
 
             // laserdisc VBI metadata is captured only for NTSC/PAL field heights (524/2, 624/2)
             var captureVbi = height is 524 / 2 or 624 / 2;
-            if (captureVbi && frames > int.MaxValue / VbiParse.PackedBytes)
+            if (captureVbi && frames > 0x00FFFFFF / VbiParse.PackedBytes)
                 throw new InvalidDataException(
-                    $"Frame count ({frames}) exceeds the VBI metadata limit"
+                    $"Frame count ({frames}) exceeds the AVLD metadata limit"
                 );
 
             var ldFrameData = captureVbi ? new byte[frames * VbiParse.PackedBytes] : null;
@@ -552,9 +601,14 @@ public static class ChdEncoder
                         fs,
                         [MetadataWriter.BuildAvLdMetadata(ldFrameData)]
                     );
+                    // Append AVLD after the existing chain tail (AVAV plus any user metadata).
+                    var tailOffset = metaOffset;
+                    for (var i = 0; i < metadataEntries.Count - 1; i++)
+                        tailOffset += MetadataWriter.MetadataHeaderSize + metadataEntries[i].Payload.Length;
+
                     var patchNext = new BigEndianWriter();
                     patchNext.WriteU64((ulong)avldOffset);
-                    fs.Position = metaOffset + 8;
+                    fs.Position = tailOffset + 8;
                     fs.Write(patchNext.ToArray(), 0, 8);
                 }
 
@@ -713,55 +767,123 @@ public static class ChdEncoder
         if (parts.Length < 6)
             throw new InvalidDataException($"Malformed AVAV metadata: {avavText}");
 
+        static int ParseField(string token, string prefix)
+        {
+            if (
+                !token.StartsWith(prefix, StringComparison.Ordinal)
+                || !int.TryParse(
+                    token.AsSpan(prefix.Length),
+                    System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var value
+                )
+                || value < 0
+            )
+                throw new InvalidDataException(
+                    $"Malformed AVAV metadata field [{token}]"
+                );
+
+            return value;
+        }
+
         // Parse FPS field (e.g. "FPS:29.970029")
         int fps,
             fpsfrac;
         var fpsField = parts[0];
+        if (!fpsField.StartsWith("FPS:", StringComparison.Ordinal))
+            throw new InvalidDataException($"Malformed AVAV metadata field [{fpsField}]");
+
         if (fpsField.Contains('.'))
         {
             var dotIdx = fpsField.IndexOf('.');
-            fps = int.Parse(fpsField.AsSpan(4, dotIdx - 4));
-            fpsfrac = int.Parse(fpsField.AsSpan(dotIdx + 1));
+            if (dotIdx <= 4)
+                throw new InvalidDataException($"Malformed AVAV FPS field [{fpsField}]");
+
+            fps = ParseField(fpsField[..dotIdx], "FPS:");
+            if (
+                !int.TryParse(
+                    fpsField.AsSpan(dotIdx + 1),
+                    System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out fpsfrac
+                )
+            )
+                throw new InvalidDataException($"Malformed AVAV FPS field [{fpsField}]");
         }
         else
         {
-            fps = int.Parse(fpsField.AsSpan(4));
+            fps = ParseField(fpsField, "FPS:");
             fpsfrac = 0;
         }
 
-        var width = int.Parse(parts[1].AsSpan(6)); // "WIDTH:N"
-        var height = int.Parse(parts[2].AsSpan(7)); // "HEIGHT:N"
-        var interlaced = int.Parse(parts[3].AsSpan(11)); // "INTERLACED:N"
-        var channels = int.Parse(parts[4].AsSpan(9)); // "CHANNELS:N"
-        var rate = int.Parse(parts[5].AsSpan(11)); // "SAMPLERATE:N"
+        var width = ParseField(parts[1], "WIDTH:"); // "WIDTH:N"
+        var height = ParseField(parts[2], "HEIGHT:"); // "HEIGHT:N"
+        var interlaced = ParseField(parts[3], "INTERLACED:"); // "INTERLACED:N"
+        var channels = ParseField(parts[4], "CHANNELS:"); // "CHANNELS:N"
+        var rate = ParseField(parts[5], "SAMPLERATE:"); // "SAMPLERATE:N"
 
-        var fpsTimes1Million = (ulong)fps * 1000000 + (ulong)fpsfrac;
+        var fpsTimes1Million = (ulong)fps * 1000000UL + (ulong)fpsfrac;
+        if (
+            fpsTimes1Million == 0
+            || width <= 0
+            || height <= 0
+            || width % 2 != 0
+            || (channels > 0 && rate <= 0)
+        )
+            throw new InvalidDataException($"Invalid AVAV metadata values: {avavText}");
+
+        if (channels > 8 || width > ushort.MaxValue || height > ushort.MaxValue)
+            throw new InvalidDataException($"AVAV values are out of range: {avavText}");
+
         var interlaceFactor = interlaced != 0 ? 2 : 1;
         var w = (uint)width;
         var h = (uint)height;
-        var ch = (uint)Math.Min(channels, 8);
+        var ch = (uint)channels;
         var sampleRate = (uint)rate;
 
         // max samples per frame (ceil-div, matching MAME)
-        var maxSamplesPerFrame =
-            sampleRate > 0
-                ? (uint)(((ulong)sampleRate * 1000000 + fpsTimes1Million - 1) / fpsTimes1Million)
-                : 0;
+        var maxSamplesPerFrame64 =
+            (sampleRate * 1000000UL + fpsTimes1Million - 1) / fpsTimes1Million;
+        if (maxSamplesPerFrame64 > ushort.MaxValue)
+            throw new InvalidDataException("AVAV audio samples per frame exceeds the AVHuff limit");
+
+        var maxSamplesPerFrame = (uint)maxSamplesPerFrame64;
+        var interleavedAudioBytes = (ulong)maxSamplesPerFrame * ch * 2UL;
+        if (interleavedAudioBytes > int.MaxValue)
+            throw new InvalidDataException("AVAV audio frame size is too large");
+
+        if (startFrame < 0 || lengthFrames is < 0)
+            throw new ArgumentException("Start frame and frame length must not be negative");
 
         ulong totalHunks = chd.HunkCount;
         if (totalHunks == 0)
             throw new InvalidDataException("CHD has no hunks");
 
         // adjust frame range for interlacing (MAME uses hunk-based ranges)
-        var startHunk = (ulong)startFrame * (uint)interlaceFactor;
-        var endHunk = lengthFrames.HasValue
-            ? startHunk + (ulong)lengthFrames.Value * (uint)interlaceFactor
-            : totalHunks;
-        if (endHunk > totalHunks)
-            endHunk = totalHunks;
+        ulong startHunk;
+        ulong endHunk;
+        try
+        {
+            checked
+            {
+                startHunk = (ulong)startFrame * (uint)interlaceFactor;
+                endHunk = lengthFrames.HasValue
+                    ? startHunk + (ulong)lengthFrames.Value * (uint)interlaceFactor
+                    : totalHunks;
+            }
+        }
+        catch (OverflowException ex)
+        {
+            throw new ArgumentException("Frame range overflows", ex);
+        }
 
-        if (startHunk >= endHunk)
+        if (startHunk >= totalHunks || startHunk >= endHunk)
             throw new ArgumentException("Start frame is beyond end of CHD");
+
+        if (endHunk > totalHunks)
+            throw new ArgumentException(
+                $"Input length is larger than available input from start offset ({totalHunks - startHunk} frames)"
+            );
 
         // AVI video timing (MAME: video_timescale = fps_times_1million / interlace_factor)
         var videoTimescale = (uint)(fpsTimes1Million / (uint)interlaceFactor);
@@ -778,7 +900,7 @@ public static class ChdEncoder
         );
 
         var hunkBuf = new byte[chd.HunkBytes];
-        var audioInterleaved = new byte[maxSamplesPerFrame * ch * 2];
+        var audioInterleaved = new byte[(int)interleavedAudioBytes];
 
         for (var hunkIdx = startHunk; hunkIdx < endHunk; hunkIdx++)
         {
@@ -804,24 +926,47 @@ public static class ChdEncoder
             uint vidW = BinaryPrimitives.ReadUInt16BigEndian(hunkBuf.AsSpan(8));
             uint vidH = BinaryPrimitives.ReadUInt16BigEndian(hunkBuf.AsSpan(10));
 
-            var dataOffset = 12 + metaLen;
+            var dataOffset = 12UL + metaLen;
+            if (
+                dataOffset > (ulong)hunkBuf.Length
+                || avCh > ch
+                || samplesPerBlock > maxSamplesPerFrame
+                || vidW != w
+                || vidH != h
+            )
+                throw new InvalidDataException($"Hunk {hunkIdx}: inconsistent 'chav' layout");
 
             // audio planes: ch * samplesPerBlock * 2 bytes each, big-endian, planar
             // convert to little-endian, interleaved for AVI
+            var audioBytesLong = (ulong)avCh * samplesPerBlock * 2UL;
+            var videoDataOffset = dataOffset + audioBytesLong;
+            var videoSizeLong = (ulong)vidW * vidH * 2UL;
+            if (
+                videoSizeLong > int.MaxValue
+                || videoDataOffset + videoSizeLong > (ulong)hunkBuf.Length
+            )
+                throw new InvalidDataException($"Hunk {hunkIdx}: video data exceeds hunk size");
+
+            var videoDataOffsetInt = (int)videoDataOffset;
+            var videoSize = (int)videoSizeLong;
+
             if (avCh > 0 && samplesPerBlock > 0)
             {
+                if (audioBytesLong > (ulong)audioInterleaved.Length)
+                    throw new InvalidDataException($"Hunk {hunkIdx}: audio data exceeds frame layout");
+
                 var planeSize = samplesPerBlock * 2;
                 for (uint s = 0; s < samplesPerBlock; s++)
                 for (uint c = 0; c < avCh; c++)
                 {
-                    var srcOff = dataOffset + c * planeSize + s * 2;
-                    var dstOff = (s * avCh + c) * 2;
+                    var srcOff = (int)(dataOffset + c * planeSize + s * 2);
+                    var dstOff = (int)((s * avCh + c) * 2);
                     // big-endian in 'chav' → little-endian for AVI: swap bytes
                     audioInterleaved[dstOff + 0] = hunkBuf[srcOff + 1];
                     audioInterleaved[dstOff + 1] = hunkBuf[srcOff + 0];
                 }
 
-                var audioBytes = (int)(samplesPerBlock * avCh * 2);
+                var audioBytes = (int)audioBytesLong;
                 avi.AppendSoundSamples(
                     audioInterleaved.AsSpan(0, audioBytes).ToArray(),
                     samplesPerBlock
@@ -829,10 +974,6 @@ public static class ChdEncoder
             }
 
             // video: already in YUY2 byte order in 'chav', copy directly
-            var videoDataOffset = dataOffset + avCh * samplesPerBlock * 2;
-            var videoSize = vidW * vidH * 2;
-            if (videoDataOffset + videoSize > (uint)hunkBuf.Length)
-                throw new InvalidDataException($"Hunk {hunkIdx}: video data exceeds hunk size");
 
             // write video only once per interlaced frame pair (MAME: (framenum + 1) % interlace_factor == 0)
             var frameInPair = (uint)(hunkIdx % (uint)interlaceFactor);
@@ -861,17 +1002,31 @@ public static class ChdEncoder
                     uint prevSamplesPerBlock = BinaryPrimitives.ReadUInt16BigEndian(
                         prevBuf.AsSpan(6)
                     );
-                    var prevVideoOff = 12 + prevMetaLen + prevAvCh * prevSamplesPerBlock * 2;
+                    uint prevVidW = BinaryPrimitives.ReadUInt16BigEndian(prevBuf.AsSpan(8));
+                    uint prevVidH = BinaryPrimitives.ReadUInt16BigEndian(prevBuf.AsSpan(10));
+                    var prevVideoOffLong =
+                        12UL + prevMetaLen + (ulong)prevAvCh * prevSamplesPerBlock * 2UL;
+                    var fieldRowBytes = vidW * 2UL;
+                    if (
+                        prevVidW != vidW
+                        || prevVidH != vidH
+                        || prevVideoOffLong + vidH * fieldRowBytes > (ulong)prevBuf.Length
+                    )
+                        throw new InvalidDataException($"Hunk {hunkIdx - 1}: invalid interlaced field");
 
-                    var fullFrame = new byte[vidW * vidH * 4]; // full interlaced frame (2x field height)
-                    var fieldRowBytes = vidW * 2;
+                    var fullFrameSize = (long)vidW * vidH * 4;
+                    if (fullFrameSize > int.MaxValue)
+                        throw new InvalidDataException("Interlaced frame is too large");
+
+                    var fullFrame = new byte[(int)fullFrameSize]; // full interlaced frame (2x field height)
+                    var prevVideoOff = (int)prevVideoOffLong;
 
                     for (uint row = 0; row < vidH; row++)
                     {
                         // field 0 → frame row 2*row
                         Array.Copy(
                             prevBuf,
-                            (int)(prevVideoOff + row * fieldRowBytes),
+                            prevVideoOff + (int)(row * fieldRowBytes),
                             fullFrame,
                             (int)(row * 2 * fieldRowBytes),
                             (int)fieldRowBytes
@@ -879,7 +1034,7 @@ public static class ChdEncoder
                         // field 1 → frame row 2*row+1
                         Array.Copy(
                             hunkBuf,
-                            (int)(videoDataOffset + row * fieldRowBytes),
+                            videoDataOffsetInt + (int)(row * fieldRowBytes),
                             fullFrame,
                             (int)((row * 2 + 1) * fieldRowBytes),
                             (int)fieldRowBytes
@@ -892,7 +1047,7 @@ public static class ChdEncoder
                 {
                     // Progressive: write video data directly
                     var videoData = new byte[videoSize];
-                    Array.Copy(hunkBuf, (int)videoDataOffset, videoData, 0, (int)videoSize);
+                    Array.Copy(hunkBuf, videoDataOffsetInt, videoData, 0, videoSize);
                     avi.AppendVideoFrame(videoData);
                 }
             }
@@ -1192,7 +1347,9 @@ public static class ChdEncoder
         // 4. Parallel pipeline: the producer performs track-aware reads from the BIN file(s)
         // (only the producer thread touches the source files), workers compress, and the
         // single consumer writes blocks and map entries in hunk order
-        var sourceFiles = new Dictionary<string, FileStream>(StringComparer.OrdinalIgnoreCase);
+        var sourceFiles = new Dictionary<string, FileStream>(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal
+        );
         try
         {
             EncodeCore(
@@ -1379,11 +1536,17 @@ public static class ChdEncoder
             }
 
             // If legacy CD/GD metadata was found, re-write in modern format using parsed tracks
-            if (hasLegacyCdMetadata && source.Tracks is { Count: > 0 } tracks)
+            // (appended after the cloned entries, matching chdman's do_copy metadata order).
+            if (hasLegacyCdMetadata)
             {
+                if (source.Tracks is not { Count: > 0 } tracks)
+                    throw new InvalidDataException(
+                        "Legacy CD/GD track metadata could not be parsed for metadata upgrade"
+                    );
+
                 var toc = BuildTocFromTracks(tracks, source.IsGdRom);
                 var modernEntries = MetadataWriter.BuildCdMetadataEntries(toc);
-                metadataEntries.InsertRange(0, modernEntries);
+                metadataEntries.AddRange(modernEntries);
             }
 
             if (options.Metadata is { Count: > 0 } userMetadata)
@@ -1392,12 +1555,15 @@ public static class ChdEncoder
             // Slice-aware reader (chdman copy supports -isb/-ish/-ib/-ih slicing and -hs override)
             Func<uint, byte[], int> readHunk;
             if (isLegacyGdRom)
+            {
+                var cdTracks = source.Tracks;
                 readHunk = (hunkIndex, buffer) =>
                 {
-                    var offset = startBytes + (ulong)hunkIndex * hunkBytes;
+                    var byteOffset = (ulong)hunkIndex * hunkBytes;
+                    var offset = startBytes + byteOffset;
                     if (offset >= startBytes + logicalBytes)
                         return 0;
-                    var remaining = logicalBytes - (ulong)hunkIndex * hunkBytes;
+                    var remaining = logicalBytes - byteOffset;
                     var toRead = (int)Math.Min(hunkBytes, remaining);
                     Array.Clear(buffer, 0, buffer.Length);
                     var err = source.Read(offset, buffer, 0, toRead);
@@ -1405,10 +1571,19 @@ public static class ChdEncoder
                         throw BuildSourceReadFailure(source, hunkIndex, err);
 
                     if (toRead > 0)
-                        SwapCdda16(buffer, toRead, CdConstants.MaxSectorData, CdConstants.FrameSize);
+                    {
+                        var firstFrame = (long)(offset / CdConstants.FrameSize);
+                        SwapCdda16PerTrack(
+                            buffer,
+                            toRead,
+                            firstFrame,
+                            cdTracks
+                        );
+                    }
 
                     return toRead;
                 };
+            }
             else
                 readHunk = (hunkIndex, buffer) =>
                 {
@@ -1639,10 +1814,15 @@ public static class ChdEncoder
 
         var codecs = ChdCodecs.CreateAll(codecTags, hunkBytes);
 
-        var hunkCount = (uint)((logicalBytes + hunkBytes - 1) / hunkBytes);
-        if (hunkCount == 0)
+        var hunkCount64 = logicalBytes / hunkBytes + (logicalBytes % hunkBytes != 0 ? 1UL : 0UL);
+        if (hunkCount64 == 0)
             throw new InvalidDataException("Input image contains no data (0 bytes).");
+        if (hunkCount64 > uint.MaxValue)
+            throw new InvalidDataException(
+                $"Hunk count ({hunkCount64}) exceeds the maximum supported value ({uint.MaxValue})."
+            );
 
+        var hunkCount = (uint)hunkCount64;
         var entries = new MapEntry[hunkCount];
         using var sha1 = new Sha1();
         var selfMap = new Dictionary<string, uint>((int)hunkCount, StringComparer.Ordinal);
@@ -1743,9 +1923,15 @@ public static class ChdEncoder
         CancellationToken cancellationToken
     )
     {
-        var hunkCount = (uint)((logicalBytes + hunkBytes - 1) / hunkBytes);
-        if (hunkCount == 0)
+        var hunkCount64 = logicalBytes / hunkBytes + (logicalBytes % hunkBytes != 0 ? 1UL : 0UL);
+        if (hunkCount64 == 0)
             throw new InvalidDataException("Input image contains no data (0 bytes).");
+        if (hunkCount64 > uint.MaxValue)
+            throw new InvalidDataException(
+                $"Hunk count ({hunkCount64}) exceeds the maximum supported value ({uint.MaxValue})."
+            );
+
+        var hunkCount = (uint)hunkCount64;
 
         // chdman parity: the compressed hunk data (not the SHA-1) keeps the stale work-buffer
         // tail in a partial final hunk; replicate it for the uncompressed store as well
@@ -2160,6 +2346,44 @@ public static class ChdEncoder
         }
     }
 
+    private static void SwapCdda16PerTrack(
+        byte[] buffer,
+        int bufferLength,
+        long firstFrame,
+        IReadOnlyList<ChdTrackInfo>? tracks
+    )
+    {
+        if (tracks is not { Count: > 0 })
+        {
+            SwapCdda16(buffer, bufferLength, CdConstants.MaxSectorData, CdConstants.FrameSize);
+            return;
+        }
+
+        for (var frameStart = 0; frameStart + CdConstants.MaxSectorData <= bufferLength;
+            frameStart += CdConstants.FrameSize)
+        {
+            var frameIndex = (ulong)(firstFrame + frameStart / CdConstants.FrameSize);
+            ChdTrackInfo? owner = null;
+            foreach (var track in tracks)
+            {
+                var start = track.StartFrame;
+                var end = start + (ulong)Math.Max(0, track.Frames + track.ExtraFrames);
+                if (frameIndex >= start && frameIndex < end)
+                {
+                    owner = track;
+                    break;
+                }
+            }
+
+            if (owner is not { TrackType: ChdTrackType.Audio })
+                continue;
+
+            var endOffset = frameStart + CdConstants.MaxSectorData;
+            for (var i = frameStart; i < endOffset; i += 2)
+                (buffer[i], buffer[i + 1]) = (buffer[i + 1], buffer[i]);
+        }
+    }
+
     /// <summary>Raises <see cref="ChdEncodeOptions.HunkCompleted" /> for one hunk (no-op when unset).</summary>
     private static void ReportHunkProgress(
         ChdEncodeOptions? options,
@@ -2332,7 +2556,9 @@ public static class ChdEncoder
             {
                 var read = _source.Read(buffer, total, count - total);
                 if (read == 0)
-                    break;
+                    throw new InvalidDataException(
+                        "Non-seekable source ended before the declared input length"
+                    );
 
                 total += read;
             }

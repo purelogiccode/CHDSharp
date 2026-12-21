@@ -1,5 +1,69 @@
 # CHDSharp Release Notes
 
+## CHDSharp v1.7.9
+
+Input-validation, CLI error-handling and deep robustness review release on top of v1.7.8. Fixes
+the v1.7.8 unhandled empty-input CLI regression, hardens the reader and encoder against malformed
+inputs, and removes crash/leak/parity edge cases. No public API signatures or normal encoder
+outputs changed.
+
+**Released:** 2026-12-21 - [NuGet](https://www.nuget.org/packages/CHDSharp/1.7.9) -
+[NuGet CLI](https://www.nuget.org/packages/CHDSharp.Cli/1.7.9) -
+[CLI bundles](https://github.com/purelogiccode/CHDSharp/releases/tag/v1.7.9)
+
+### CLI input validation and error handling
+
+- `createraw`, `createhd` (input mode), and `createdvd` catch `InvalidDataException` /
+  `FileNotFoundException` / input `ArgumentException` as user errors (exit code 1, no output or
+  fatal report). `createdvd` opens the source once and reports unreadable/unavailable media as a
+  user error. `createhd` (blank) and `createld` pass the output parent to verification.
+- `createraw` / `createdvd` / `createhd` validate slices against the actual input size and
+  reject overlong/misaligned slices instead of clamping; `createraw` inherits parent unit size,
+  validates missing/corrupt parents, and applies `--dvd` before hunk computation. `createdvd`
+  and `createraw` honour `--inputhunks`/`--inputstarthunk`; blank `createhd` rejects slice
+  options like `chdman`.
+- `ParseInput` is option-aware for mixed positional/named arguments; flag-only `verify`/`info`/
+  `list` report usage errors; `dumpmeta` requires a 4-char tag and writes raw stdout payload;
+  `addmeta` requires a value; `hash` validates hash selection/sfv and returns failure exit codes;
+  `batch` supports `--numprocessors` and catches directory errors; `extractraw` cleans staging
+  files on all failure paths and validates hunk arithmetic; `extractcd` handles malformed paths.
+
+### Reader robustness
+
+- `CheckFile`/`VerifyDeep` validate `SELF` links (cycle/long-chain safe); codec weight and map
+  bounds/hash access are bounds-safe.
+- V3 exposes stored SHA-1 in `Sha1` and `RawSha1`; combined metadata validation applies to
+  V4/V5 only and runs in `CheckFileWithParent`. `CheckFileAndRepair` no longer rewrites V5
+  uncompressed zero-hash headers and fails on uncomputable combined hashes.
+- Header parsing requires complete fixed fields, validates hash lengths, rejects arithmetic
+  overflow/zero-block/invalid unit geometry and non-frame-aligned CD-codec hunks; GDDD metadata
+  trims trailing NULs. Deleting the last metadata entry sets `metaoffset=0`; malformed CD/GD
+  metadata degrades safely; metadata I/O/truncation errors map to `ChdError`.
+- Fixed parent-stream leaks, `Offset+Length` overflow, AVHuff/FLAC output bounds, `ChdImageStream`
+  seek overflow, and `ReadSectorMsf` invalid BCD handling.
+
+### Encoder robustness
+
+- Legacy GD-ROM copy swaps only audio tracks; NRG excludes pregap from `Frames`, validates
+  DAOX/index ordering/bounds, and rejects non-advancing chunks; AVLD metadata links to the
+  metadata chain tail; FLAC/CD FLAC select a dividing block size or fail cleanly; codec
+  exceptions fall back to the next codec.
+- Hardened AVHuff/AVAV and `ExtractLaserDisc` headers/bounds, GDI/TOC/CUE parsing (track limits,
+  numeric validation, Motorola files, GD-ROM gaps), AVI chunk bounds/stream disposal, metadata
+  payload/chain serialization, map/hunk-count and CHS overflow, OS-aware source file lookup, and
+  copy metadata ordering.
+
+### Tests and verification
+
+- Added `ReviewBugfixTests` (reader/encoder regressions), `BoundsValidationTests` self-cycle
+  regression, and CLI validation tests in `CliIntegrationTests`.
+- `dotnet build -c Release -warnaserror`: 0 warnings, 0 errors.
+- `jb inspectcode CSharp_CHDSharp.sln --severity=WARNING`: 0 findings.
+- Library tests: 4,250 passed and encoder tests: 466 passed on `net8.0`, `net9.0`, `net10.0`
+  and `net11.0` (18,864 total).
+- Full battle harness: 3,174/3,174 checks against `chdman` 0.289, byte-identical output.
+- No public API signatures changed and normal encoder output is byte-identical.
+
 ## CHDSharp v1.7.8
 
 Raw-image and CUE validation release on top of v1.7.7. Rejects empty raw/DVD/HDD inputs and

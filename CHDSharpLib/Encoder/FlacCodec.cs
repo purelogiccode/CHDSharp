@@ -26,9 +26,13 @@ public sealed class FlacCodec : IChdCodec
             );
 
         // MAME's chd_flac_compressor::blocksize: samples per hunk, halved until ≤ 2048
-        _blockSize = (int)(hunkBytes / 4);
+        var samplesPerCh = (int)(hunkBytes / 4);
+        _blockSize = samplesPerCh;
         while (_blockSize > 2048)
             _blockSize /= 2;
+
+        if (_blockSize >= 16 && samplesPerCh % _blockSize != 0)
+            _blockSize = FindDivisor(samplesPerCh, _blockSize);
 
         _swappedBuffer = new byte[hunkBytes];
     }
@@ -39,6 +43,9 @@ public sealed class FlacCodec : IChdCodec
     /// <inheritdoc />
     public byte[]? Compress(byte[] data)
     {
+        if (_blockSize < 16 || data.Length / 4 % _blockSize != 0)
+            return null;
+
         // worst case: verbatim subframes + frame headers
         var leOut = new byte[data.Length * 2];
         var beOut = new byte[data.Length * 2];
@@ -64,6 +71,15 @@ public sealed class FlacCodec : IChdCodec
         result[0] = leLen <= beLen ? (byte)'L' : (byte)'B';
         Array.Copy(winner, 0, result, 1, winnerLen);
         return result;
+    }
+
+    private static int FindDivisor(int samples, int maxBlockSize)
+    {
+        for (var candidate = maxBlockSize; candidate >= 16; candidate--)
+            if (samples % candidate == 0)
+                return candidate;
+
+        return 0;
     }
 
     private static void SwapPairs(byte[] source, byte[] dest)

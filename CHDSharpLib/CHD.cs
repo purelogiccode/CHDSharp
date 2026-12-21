@@ -294,12 +294,8 @@ public static partial class Chd
             if (err != ChdError.Chderrnone)
                 return new ChdResult(err, ver, headerSha1, headerMd5);
 
-            // No raw hash stored in the header (e.g. -c none uncompressed CHDs): nothing to repair.
-            if (computedRawSha1 == null || Util.IsAllZeroArray(computedRawSha1))
-                return new ChdResult(ChdError.Chderrnone, ver, headerSha1, headerMd5);
-
             // A data corruption deeper than the hash fields is not repairable.
-            if (!decompressionOk)
+            if (!decompressionOk || computedRawSha1 == null)
                 return new ChdResult(ChdError.Chderrdecompressionerror, ver, headerSha1, headerMd5);
 
             switch (version)
@@ -339,6 +335,10 @@ public static partial class Chd
                 return new ChdResult(ChdError.Chderrreaderror, ver, headerSha1, headerMd5);
             }
 
+            // No raw hash stored in the header (e.g. -c none uncompressed CHDs): nothing to repair.
+            if (Util.IsAllZeroArray(storedRaw))
+                return new ChdResult(ChdError.Chderrnone, ver, headerSha1, headerMd5);
+
             if (Util.ByteArrEquals(storedRaw, computedRawSha1))
                 needRaw = false;
 
@@ -357,11 +357,10 @@ public static partial class Chd
                     combined = null;
                 }
 
-                if (
-                    combined != null
-                    && storedCombined != null
-                    && Util.ByteArrEquals(combined, storedCombined)
-                )
+                if (combined == null)
+                    return new ChdResult(ChdError.Chderrinvalidmetadata, ver, headerSha1, headerMd5);
+
+                if (storedCombined != null && Util.ByteArrEquals(combined, storedCombined))
                     needCombined = false;
             }
 
@@ -394,10 +393,10 @@ public static partial class Chd
                 writeFs.Write(computedRawSha1, 0, 20);
             }
 
-            if (needCombined && combined != null)
+            if (needCombined)
             {
                 writeFs.Position = combinedSha1Offset!.Value;
-                writeFs.Write(combined, 0, 20);
+                writeFs.Write(combined!, 0, 20);
             }
 
             writeFs.Flush();
@@ -552,6 +551,13 @@ public static partial class Chd
             LogFileInfo(Log, Path.GetFileName(filename), version, strComp, null);
 
             ChdBlockRead.FindBlockReaders(chd);
+            var linkErr = ChdFile.LinkSelfBlocks(chd);
+            if (linkErr != ChdError.Chderrnone)
+            {
+                LogHeaderReadFailedAsUserError(linkErr);
+                return linkErr;
+            }
+
             ChdBlockRead.FindRepeatedBlocks(chd);
             var blocksToKeep = chd.Blocksize > 0 ? 1024 * 1024 * 512 / (int)chd.Blocksize : 0;
             ChdBlockRead.KeepMostRepeatedBlocks(chd, blocksToKeep);
@@ -576,7 +582,14 @@ public static partial class Chd
                 return valid;
             }
 
-            valid = ChdMetaData.ReadMetaData(s, chd);
+            try
+            {
+                valid = ChdMetaData.ReadMetaData(s, chd, version);
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or EndOfStreamException)
+            {
+                valid = ChdError.Chderrreaderror;
+            }
         }
 
         if (valid != ChdError.Chderrnone)
@@ -638,6 +651,10 @@ public static partial class Chd
             return ChdError.Chderrrequiresparent;
 
         ChdBlockRead.FindBlockReaders(chd);
+        var linkErr = ChdFile.LinkSelfBlocks(chd);
+        if (linkErr != ChdError.Chderrnone)
+            return linkErr;
+
         ChdBlockRead.FindRepeatedBlocks(chd);
         var blocksToKeep = 1024 * 1024 * 512 / (int)chd.Blocksize;
         ChdBlockRead.KeepMostRepeatedBlocks(chd, blocksToKeep);
@@ -827,6 +844,10 @@ public static partial class Chd
                 return ChdError.Chderrdecompressionerror;
             }
 
+            var metaErr = ValidateCombinedMetadata(filename, chd.Version);
+            if (metaErr != ChdError.Chderrnone)
+                return metaErr;
+
             return ChdError.Chderrnone;
         }
     }
@@ -983,7 +1004,47 @@ public static partial class Chd
                 return ChdError.Chderrdecompressionerror;
             }
 
+            var metaErr = ValidateCombinedMetadata(filename, chd.Version);
+            if (metaErr != ChdError.Chderrnone)
+                return metaErr;
+
             return ChdError.Chderrnone;
+        }
+    }
+
+    private static ChdError ValidateCombinedMetadata(string filename, uint version)
+    {
+        if (version < 4)
+            return ChdError.Chderrnone;
+
+        try
+        {
+            using var fs = new FileStream(
+                filename,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read
+            );
+            if (!CheckHeader(fs, out _, out var fileVersion) || fileVersion != version)
+                return ChdError.Chderrinvaliddata;
+
+            var headerErr = ChdHeaders.ReadHeaderByVersion(fs, version, out var header);
+            if (headerErr != ChdError.Chderrnone)
+                return headerErr;
+
+            var sizeErr = ChdHeaders.ValidateSizeLimits(header);
+            if (sizeErr != ChdError.Chderrnone)
+                return sizeErr;
+
+            return ChdMetaData.ReadMetaData(fs, header, version);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ChdError.Chderrreaderror;
+        }
+        catch (Exception)
+        {
+            return ChdError.Chderrinvaliddata;
         }
     }
 

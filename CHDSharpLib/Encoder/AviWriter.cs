@@ -60,8 +60,14 @@ internal sealed class AviWriter : IDisposable
 
     public void Dispose()
     {
-        FinalizeFile();
-        _stream.Dispose();
+        try
+        {
+            FinalizeFile();
+        }
+        finally
+        {
+            _stream.Dispose();
+        }
     }
 
     internal static AviWriter Create(
@@ -81,17 +87,25 @@ internal sealed class AviWriter : IDisposable
             FileShare.None,
             1024 * 1024
         );
-        var writer = new AviWriter(
-            fs,
-            width,
-            height,
-            videoTimescale,
-            videoSampletime,
-            audioChannels,
-            audioSampleRate
-        );
-        writer.WriteHeaders();
-        return writer;
+        try
+        {
+            var writer = new AviWriter(
+                fs,
+                width,
+                height,
+                videoTimescale,
+                videoSampletime,
+                audioChannels,
+                audioSampleRate
+            );
+            writer.WriteHeaders();
+            return writer;
+        }
+        catch
+        {
+            fs.Dispose();
+            throw;
+        }
     }
 
     internal static AviWriter Create(

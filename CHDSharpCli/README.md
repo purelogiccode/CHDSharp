@@ -21,7 +21,7 @@ The binary is named `CHDSharp` (e.g. `CHDSharp.exe` on Windows); the .NET tool c
 
 > **Companion GUI:** [CHDStudio](https://github.com/purelogiccode/CHDStudio) - cross-platform desktop app for converting, extracting, verifying and exploring CHD images, acting as the GUI companion to CHDSharp.
 
-> **v1.7.8** - Raw-image and CUE validation: empty (0-byte) raw/DVD/HDD inputs are rejected with `InvalidDataException` instead of writing a logical-size-0 CHD with an unreadable map, and a CUE `TRACK` before any `FILE` line reports a clear error instead of an empty-path `ArgumentException`. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
+> **v1.7.9** - CLI input-error handling and deep robustness review: empty/missing inputs, invalid slices and unreadable source media now fail cleanly as user errors, `createraw`/`createdvd` honour all slice options and parent defaults, `dumpmeta`/`addmeta`/`hash`/`batch`/`extractraw`/`extractcd` edge cases are hardened, and the reader/encoder received broad crash, bounds, metadata and FLAC/NRG/GDI/CUE fixes. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
 
 ---
 

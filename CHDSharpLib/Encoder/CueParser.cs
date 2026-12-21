@@ -70,6 +70,7 @@ public static class CueParser
         var tracks = toc.Tracks;
         CdTrack? currentTrack = null;
         var lastFile = string.Empty;
+        var pendingSwap = false;
         long wavLength = 0;
         long wavOffset = 0;
 
@@ -167,9 +168,13 @@ public static class CueParser
                     switch (tokens[2])
                     {
                         case "BINARY":
+                            pendingSwap = false;
+                            break;
                         case "MOTOROLA":
+                            pendingSwap = true;
                             break;
                         case "WAVE":
+                            pendingSwap = false;
                             (wavLength, wavOffset) = ParseWavSample(lastFile);
                             if (wavLength == 0)
                                 throw new InvalidDataException(
@@ -205,12 +210,20 @@ public static class CueParser
                         throw new InvalidDataException($"Invalid track number [{tokens[1]}]");
 
                     if (currentTrack is { } previous)
+                    {
+                        if (tracks.Count >= CdConstants.MaxTracks)
+                            throw new InvalidDataException(
+                                $"CUE contains more than {CdConstants.MaxTracks} tracks"
+                            );
+
                         tracks.Add(previous);
+                    }
 
                     var track = new CdTrack
                     {
                         Number = trackNumber,
                         FileName = lastFile,
+                        Swap = pendingSwap,
                         SubType = CdSubType.None,
                         SubSize = 0,
                         PgSub = CdSubType.None,
@@ -345,7 +358,14 @@ public static class CueParser
         }
 
         if (currentTrack is { } last)
+        {
+            if (tracks.Count >= CdConstants.MaxTracks)
+                throw new InvalidDataException(
+                    $"CUE contains more than {CdConstants.MaxTracks} tracks"
+                );
+
             tracks.Add(last);
+        }
 
         ResolveTrackLengths(tracks, isMultiBin, (toc.Flags & CdTocFlags.Multisession) != 0);
         if (isGdRom)
@@ -398,7 +418,13 @@ public static class CueParser
                          CultureInfo.InvariantCulture,
                          out var frame
                      ):
-                return minutes * 60 * 75 + seconds * 75 + frame;
+            {
+                var totalFrames = minutes * 60L * 75L + seconds * 75L + frame;
+                if (totalFrames > int.MaxValue)
+                    throw new InvalidDataException($"MSF time is out of range [{token}]");
+
+                return (int)totalFrames;
+            }
             default:
                 // Intentionally stricter than MAME (which reads "MM:SS" as MM:SS:00 and
                 // garbage as 0): silently mis-timing a disc is worse than failing loudly.
@@ -613,6 +639,11 @@ public static class CueParser
         {
             var track = tracks[i];
             var pregap = track.Pregap;
+            if (pregap > track.Frames)
+                throw new InvalidDataException(
+                    $"Track {track.Number}: pregap ({pregap}) exceeds track frame count ({track.Frames})"
+                );
+
             if (pregap > 0)
             {
                 var previous = tracks[i - 1];
@@ -638,9 +669,15 @@ public static class CueParser
                 track.PhysicalFrameOffset = HighDensityStartLba;
 
                 var previous = tracks[i - 1];
-                var gap = HighDensityStartLba - (previous.Frames + previous.PhysicalFrameOffset);
-                previous.Frames += gap;
-                previous.PadFrames = gap;
+                var gap =
+                    (long)HighDensityStartLba - previous.Frames - previous.PhysicalFrameOffset;
+                if (gap < 0)
+                    throw new InvalidDataException(
+                        $"Track {previous.Number}: single-density area exceeds the high-density start LBA ({HighDensityStartLba})"
+                    );
+
+                previous.Frames += (int)gap;
+                previous.PadFrames = (int)gap;
                 tracks[i - 1] = previous;
             }
             else

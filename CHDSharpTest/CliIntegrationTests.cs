@@ -198,6 +198,215 @@ public sealed class CliIntegrationTests
     }
 
     [Fact]
+    public void Createdvd_rejects_empty_input_without_crashing()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "chdsharp-createdvd-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var input = Path.Combine(dir, "empty.iso");
+            File.WriteAllBytes(input, []);
+            var output = Path.Combine(dir, "out.chd");
+
+            var (exitCode, log) = RunCli("createdvd", "--input", input, "--output", output);
+
+            Assert.Equal(1, exitCode);
+            Assert.Contains("Input image contains no data", log, StringComparison.Ordinal);
+            Assert.DoesNotContain("Unhandled exception", log, StringComparison.Ordinal);
+            Assert.False(File.Exists(output));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Createraw_rejects_empty_input_without_crashing()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "chdsharp-createraw-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var input = Path.Combine(dir, "empty.bin");
+            File.WriteAllBytes(input, []);
+            var output = Path.Combine(dir, "out.chd");
+
+            var (exitCode, log) = RunCli(
+                "createraw",
+                "--input",
+                input,
+                "--output",
+                output,
+                "--unitsize",
+                "2048"
+            );
+
+            Assert.Equal(1, exitCode);
+            Assert.Contains("Input image contains no data", log, StringComparison.Ordinal);
+            Assert.DoesNotContain("Unhandled exception", log, StringComparison.Ordinal);
+            Assert.False(File.Exists(output));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Createdvd_reports_locked_input_as_clean_failure()
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("FileShare locks are only enforced on Windows.");
+
+        var dir = Path.Combine(Path.GetTempPath(), "chdsharp-createdvd-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var input = Path.Combine(dir, "locked.iso");
+            File.WriteAllBytes(input, new byte[4096]);
+            var output = Path.Combine(dir, "out.chd");
+            using (new FileStream(input, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var (exitCode, log) = RunCli("createdvd", "--input", input, "--output", output);
+
+                Assert.Equal(1, exitCode);
+                Assert.Contains("createdvd failed", log, StringComparison.Ordinal);
+                Assert.DoesNotContain("Unhandled exception", log, StringComparison.Ordinal);
+                Assert.False(File.Exists(output));
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Createraw_rejects_input_size_not_divisible_by_unit_size()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "chdsharp-createraw-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var input = Path.Combine(dir, "odd.bin");
+            File.WriteAllBytes(input, new byte[1000]);
+            var output = Path.Combine(dir, "out.chd");
+
+            var (exitCode, log) = RunCli(
+                "createraw",
+                "--input",
+                input,
+                "--output",
+                output,
+                "--unitsize",
+                "2048"
+            );
+
+            Assert.Equal(1, exitCode);
+            Assert.Contains("is not divisible by unit size 2048", log, StringComparison.Ordinal);
+            Assert.DoesNotContain("Unhandled exception", log, StringComparison.Ordinal);
+            Assert.False(File.Exists(output));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Createraw_rejects_input_slice_larger_than_input()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "chdsharp-createraw-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var input = Path.Combine(dir, "source.bin");
+            File.WriteAllBytes(input, new byte[4096]);
+            var output = Path.Combine(dir, "out.chd");
+
+            var (exitCode, log) = RunCli(
+                "createraw",
+                "--input",
+                input,
+                "--output",
+                output,
+                "--unitsize",
+                "512",
+                "--inputbytes",
+                "8192"
+            );
+
+            Assert.Equal(1, exitCode);
+            Assert.Contains(
+                "Input length is larger than available input",
+                log,
+                StringComparison.Ordinal
+            );
+            Assert.False(File.Exists(output));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Createdvd_inputhunks_limits_encoded_logical_size()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "chdsharp-createdvd-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var input = Path.Combine(dir, "source.iso");
+            File.WriteAllBytes(input, new byte[8192]);
+            var output = Path.Combine(dir, "out.chd");
+
+            var (exitCode, _) = RunCli(
+                "createdvd",
+                "--input",
+                input,
+                "--output",
+                output,
+                "--inputhunks",
+                "1"
+            );
+
+            Assert.Equal(0, exitCode);
+            var (infoExit, info) = RunCli("info", "--input", output);
+            Assert.Equal(0, infoExit);
+            Assert.Contains("4,096 bytes", info, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Hash_sfv_without_crc32_fails()
+    {
+        var path = Path.Combine(TestDataDir, "v5_zlib.chd");
+        if (!File.Exists(path))
+            Assert.Skip("Test data missing: " + path);
+
+        var (exitCode, log) = RunCli("hash", "--input", path, "--hashes", "sha1", "--result", "sfv");
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("sfv output requires crc32", log, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Verify_flag_only_reports_usage_error()
+    {
+        var (exitCode, log) = RunCli("verify", "--fix");
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("verify requires a .chd file path", log, StringComparison.Ordinal);
+        Assert.DoesNotContain("Unhandled exception", log, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Extractcd_reports_usage_error_for_an_empty_output_path()
     {
         // `-o ""` used to pass the null check, reach Directory.CreateDirectory("") and crash with

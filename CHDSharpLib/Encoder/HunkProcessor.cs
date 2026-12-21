@@ -79,7 +79,7 @@ internal class HunkProcessor
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="taskCount" /> is less than 1.</exception>
     public HunkProcessor(uint hunkBytes, IReadOnlyList<uint> codecTags, int taskCount)
     {
-        if (taskCount < 1)
+        if (taskCount is < 1 or > 64)
             throw new ArgumentOutOfRangeException(
                 nameof(taskCount),
                 taskCount,
@@ -115,7 +115,18 @@ internal class HunkProcessor
         byte[]? bestData = null;
         for (var i = 0; i < _syncCodecs.Length; i++)
         {
-            var candidate = _syncCodecs[i].Compress(rawHunk);
+            byte[]? candidate;
+            try
+            {
+                candidate = _syncCodecs[i].Compress(rawHunk);
+            }
+            catch (Exception)
+            {
+                // Match MAME's find_best_compressor: a codec failure means "did not win",
+                // never abort the whole encode.
+                candidate = null;
+            }
+
             if (candidate != null && (bestData == null || candidate.Length < bestData.Length))
             {
                 bestCodec = i;
@@ -433,7 +444,17 @@ internal class HunkProcessor
                     byte[]? bestData = null;
                     for (var i = 0; i < codecs.Length; i++)
                     {
-                        var candidate = codecs[i].Compress(raw);
+                        byte[]? candidate;
+                        try
+                        {
+                            candidate = codecs[i].Compress(raw);
+                        }
+                        catch (Exception)
+                        {
+                            // A codec failure means this codec did not win (MAME parity).
+                            candidate = null;
+                        }
+
                         if (candidate != null && candidate.Length < bestLen)
                         {
                             bestLen = candidate.Length;

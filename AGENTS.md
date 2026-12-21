@@ -82,14 +82,16 @@ from their upstream sources. They are **frozen by default**: editing them can br
   `BugReportSink`. The sink POSTs **every Warning+ event** (except user cancellation and expected
   user/usage errors) to `https://www.purelogiccode.com/bugreport/api/send-bug-report`.
 - Expected user/usage errors (bad flags, missing paths, sector-misaligned input, `--force` needed,
-  format overrides, ...) are diagnostics about the user's input, not defects. Log them with
-  `logger.UserError(...)` (`CHDSharpCli/UserErrorLogging.cs`), which keeps them at warning level in
-  the console/file logs but tags them so `BugReportSink` never reports them. Library diagnostics
-  about an unusable input image (child CHD without its parent, corrupt/unsupported header or map)
-  use `ChdLogger.BeginUserErrorScope`, which Serilog surfaces as the same `UserError` property.
-  Real runtime failures (`Open failed`, I/O failures in a `* failed: {Message}` event, verify
-  failures, ...) stay on `logger.Warning(...)`; malformed input images (`InvalidDataException`,
-  missing referenced files) are user errors instead.
+  format overrides, empty source images, unreadable or unavailable source media, ...) are
+  diagnostics about the user's input, not defects. Log them with `logger.UserError(...)`
+  (`CHDSharpCli/UserErrorLogging.cs`), which keeps them at warning level in the console/file logs
+  but tags them so `BugReportSink` never reports them. Library diagnostics about an unusable input
+  image (child CHD without its parent, corrupt/unsupported header or map) use
+  `ChdLogger.BeginUserErrorScope`, which Serilog surfaces as the same `UserError` property. Real
+  runtime failures (`Open failed`, output/disk I/O failures in a `* failed: {Message}` event,
+  verify failures, ...) stay on `logger.Warning(...)`; malformed input images
+  (`InvalidDataException`, missing referenced files) and source-input open failures are user
+  errors instead.
 - Every report must embed: `=== Environment Details ===` (Date, Application Name, Application
   Version, OS Version, Architecture, Bitness, Windows, Linux or MacOsX Version, Processor Count,
   Base Directory, Temp Path), `=== Error Details ===` (message), and `=== Exception Details ===`
@@ -166,8 +168,8 @@ matches `Directory.Build.props`.
 6. **Tag and push**:
 
    ```bash
-   git tag -a v1.7.8 -m "CHDSharp v1.7.8"
-   git push origin main v1.7.8
+   git tag -a v1.7.9 -m "CHDSharp v1.7.9"
+   git push origin main v1.7.9
    ```
 
    `release.yml` verifies the tag against `Directory.Build.props` and requires the `ci.yml` gate
@@ -180,7 +182,7 @@ matches `Directory.Build.props`.
 7. **Verify the release**:
 
    ```bash
-   gh release view v1.7.8
+   gh release view v1.7.9
    gh run list --workflow=release.yml --limit 1
    (Invoke-RestMethod https://api.nuget.org/v3-flatcontainer/chdsharp/index.json).versions
    (Invoke-RestMethod https://api.nuget.org/v3-flatcontainer/chdsharp.cli/index.json).versions
@@ -192,9 +194,9 @@ matches `Directory.Build.props`.
 8. **Submit the winget update** (after the Windows bundles exist):
 
    ```powershell
-   ./scripts/update-winget-manifests.ps1 -Version 1.7.8
-   winget validate --manifest ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.8
-   wingetcreate submit --prtitle "New package: PureLogicCode.CHDSharp version 1.7.8" --token $env:GH_TOKEN ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.8
+   ./scripts/update-winget-manifests.ps1 -Version 1.7.9
+   winget validate --manifest ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.9
+   wingetcreate submit --prtitle "New package: PureLogicCode.CHDSharp version 1.7.9" --token $env:GH_TOKEN ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.9
    ```
 
    The generated manifest set lives under `packaging/winget/manifests/p/PureLogicCode/CHDSharp/`

@@ -40,7 +40,7 @@ public sealed class NrgParser
         if (tail[4] != 0 || tail[5] != 0 || tail[6] != 0 || tail[7] != 0)
             throw new InvalidDataException("NRG file size exceeds 4 GB, unsupported");
 
-        var chainOffset = BinaryPrimitives.ReadUInt32BigEndian(tail[8..]);
+        ulong chainOffset = BinaryPrimitives.ReadUInt32BigEndian(tail[8..]);
 
         var toc = new CdToc();
         List<CdTrack>? tracks = null;
@@ -50,17 +50,24 @@ public sealed class NrgParser
 
         while (!done)
         {
-            if (chainOffset > file.Length - 8)
+            if (chainOffset > (ulong)file.Length - 8)
                 throw new InvalidDataException("Corrupt NRG chunk chain");
 
-            file.Position = chainOffset;
+            file.Position = (long)chainOffset;
             file.ReadExactly(chunkHeader);
             var chunkSize = BinaryPrimitives.ReadUInt32BigEndian(chunkHeader[4..]);
 
             if (chunkHeader[..4].SequenceEqual("DAOX"u8))
             {
+                if (chunkSize < 22)
+                    throw new InvalidDataException("Corrupt NRG DAOX chunk");
+
+                var bodyStart = chainOffset + 8;
+                if (bodyStart + chunkSize > (ulong)file.Length)
+                    throw new InvalidDataException("Corrupt NRG DAOX chunk");
+
                 // Skip the second chunk size field and the UPC code (16 + 4 bytes).
-                file.Position = chainOffset + 8 + 16 + 4;
+                file.Position = (long)(bodyStart + 4 + 16);
 
                 var startTrack = (byte)file.ReadByte();
                 var endTrack = (byte)file.ReadByte();
@@ -69,6 +76,9 @@ public sealed class NrgParser
                     throw new InvalidDataException(
                         $"Invalid NRG track range {startTrack}-{endTrack}"
                     );
+
+                if ((ulong)numTracks * (12UL + 30UL) > chunkSize - 22)
+                    throw new InvalidDataException("Corrupt NRG DAOX track table");
 
                 tracks = new List<CdTrack>(numTracks);
                 ulong offset = 0;
@@ -87,6 +97,39 @@ public sealed class NrgParser
                     if (size == 0)
                         throw new InvalidDataException($"NRG track {track} has a zero sector size");
 
+                    if (index0 > index1 || index1 > trackEnd)
+                        throw new InvalidDataException(
+                            $"NRG track {track} has invalid index ordering ({index0}, {index1}, {trackEnd})"
+                        );
+
+                    var pregapFrames = (index1 - index0) / size;
+                    var dataFrames = (trackEnd - index1) / size;
+                    if (dataFrames > int.MaxValue || pregapFrames > int.MaxValue)
+                        throw new InvalidDataException(
+                            $"NRG track {track} frame count exceeds the maximum supported value"
+                        );
+
+                    ulong fileOffset;
+                    try
+                    {
+                        checked
+                        {
+                            fileOffset = offset + (index1 - index0);
+                        }
+                    }
+                    catch (OverflowException ex)
+                    {
+                        throw new InvalidDataException(
+                            $"NRG track {track} file offset overflows",
+                            ex
+                        );
+                    }
+
+                    if (fileOffset > (ulong)file.Length)
+                        throw new InvalidDataException(
+                            $"NRG track {track} file offset is beyond end of file"
+                        );
+
                     var trackInfo = new CdTrack
                     {
                         Number = track,
@@ -101,10 +144,10 @@ public sealed class NrgParser
                         Index00 = -1,
                         Index01 = -1,
                         // INDEX 01 starts after the (possibly unstored) pregap bytes.
-                        FileOffset = (long)(offset + (index1 - index0)),
+                        FileOffset = (long)fileOffset,
                         // MAME reports the pregap (INDEX 00 → INDEX 01) without physical data.
-                        Pregap = (int)((index1 - index0) / size),
-                        Frames = (int)((index1 - index0) / size + (trackEnd - index1) / size)
+                        Pregap = (int)pregapFrames,
+                        Frames = (int)dataFrames
                     };
 
                     switch (mode)
@@ -131,14 +174,32 @@ public sealed class NrgParser
                     }
 
                     tracks.Add(trackInfo);
-                    offset += trackEnd - index1;
+                    try
+                    {
+                        checked
+                        {
+                            offset = offset + (trackEnd - index1);
+                        }
+                    }
+                    catch (OverflowException ex)
+                    {
+                        throw new InvalidDataException(
+                            $"NRG track {track} layout overflows",
+                            ex
+                        );
+                    }
                 }
             }
 
             if (chunkHeader[..4].SequenceEqual("END!"u8))
                 done = true;
             else
-                chainOffset += chunkSize + 8;
+            {
+                var nextOffset = chainOffset + 8UL + chunkSize;
+                if (nextOffset <= chainOffset || nextOffset > (ulong)file.Length - 8)
+                    throw new InvalidDataException("Corrupt NRG chunk chain");
+                chainOffset = nextOffset;
+            }
         }
 
         if (tracks is not { Count: > 0 })

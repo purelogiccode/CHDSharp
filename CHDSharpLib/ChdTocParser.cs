@@ -145,7 +145,16 @@ internal static partial class ChdTocParser
 
             var (trackType, dataSize) = ParseTypeString(typeStr);
             var (subType, subSize) = ParseSubTypeString(subStr);
-            var frames = int.Parse(framesStr, CultureInfo.InvariantCulture);
+            if (
+                !int.TryParse(
+                    framesStr,
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out var frames
+                )
+                || frames < 0
+            )
+                continue;
 
             int pregap = 0,
                 postgap = 0;
@@ -157,7 +166,16 @@ internal static partial class ChdTocParser
 
             if (parser >= TrackTypeParser.Cht2 && fields.TryGetValue("PREGAP", out var pregapStr))
             {
-                pregap = int.Parse(pregapStr, CultureInfo.InvariantCulture);
+                if (
+                    !int.TryParse(
+                        pregapStr,
+                        NumberStyles.None,
+                        CultureInfo.InvariantCulture,
+                        out pregap
+                    )
+                    || pregap < 0
+                )
+                    continue;
 
                 if (fields.TryGetValue("PGTYPE", out var pgTypeStr))
                 {
@@ -182,14 +200,36 @@ internal static partial class ChdTocParser
                 }
 
                 if (fields.TryGetValue("POSTGAP", out var postgapStr))
-                    postgap = int.Parse(postgapStr, CultureInfo.InvariantCulture);
+                {
+                    if (
+                        !int.TryParse(
+                            postgapStr,
+                            NumberStyles.None,
+                            CultureInfo.InvariantCulture,
+                            out postgap
+                        )
+                        || postgap < 0
+                    )
+                        continue;
+                }
             }
 
             if (parser == TrackTypeParser.GdRom && fields.TryGetValue("PAD", out var padStr))
-                padFrames = int.Parse(padStr, CultureInfo.InvariantCulture);
+            {
+                if (
+                    !int.TryParse(
+                        padStr,
+                        NumberStyles.None,
+                        CultureInfo.InvariantCulture,
+                        out padFrames
+                    )
+                    || padFrames < 0
+                )
+                    continue;
+            }
 
-            var padded = (frames + TrackPadding - 1) / TrackPadding;
-            var extraFrames = padded * TrackPadding - frames;
+            var padded = ((long)frames + TrackPadding - 1) / TrackPadding;
+            var extraFrames = (int)(padded * TrackPadding - frames);
 
             var track = new ChdTrackInfo
             {
@@ -213,7 +253,7 @@ internal static partial class ChdTocParser
             };
 
             tracks.Add(track);
-            currentFrame += (ulong)(frames + extraFrames);
+            currentFrame += (ulong)frames + (ulong)extraFrames;
             physFrame += (ulong)frames;
         }
 
@@ -254,6 +294,9 @@ internal static partial class ChdTocParser
         var swapped = trackCount > 99;
         if (swapped)
             trackCount = (int)SwapEndian((uint)trackCount);
+
+        if (trackCount is < 1 or > 99 || data.Length < 4 + trackCount * 24)
+            return null;
 
         var tracks = new List<ChdTrackInfo>();
         ulong currentFrame = 0;
@@ -314,6 +357,8 @@ internal static partial class ChdTocParser
         uint ReadBeUInt32()
         {
             var bytes = br.ReadBytes(4);
+            if (bytes.Length != 4)
+                return 0;
             if (BitConverter.IsLittleEndian)
                 Array.Reverse(bytes);
             return BitConverter.ToUInt32(bytes, 0);

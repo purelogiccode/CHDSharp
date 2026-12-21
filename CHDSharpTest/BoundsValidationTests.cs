@@ -152,9 +152,8 @@ public class BoundsValidationTests
         var buffOut = new byte[4096];
         using var codec = new ChdCodecState();
 
-        Assert.Throws<IndexOutOfRangeException>(() =>
-            ChdReaders.Flac(buffIn, 0, buffOut, buffOut.Length, codec)
-        );
+        var err = ChdReaders.Flac(buffIn, 0, buffOut, buffOut.Length, codec);
+        Assert.Equal(ChdError.Chderrinvaliddata, err);
     }
 
     [Fact]
@@ -219,6 +218,31 @@ public class BoundsValidationTests
         var err = ChdFile.Open(ms, true, out var chd);
         Assert.Equal(ChdError.Chderrinvaliddata, err);
         Assert.Null(chd);
+    }
+
+    [Fact]
+    public void CheckFile_self_reference_cycle_returns_invalid_data_without_stack_overflow()
+    {
+        var ms = MakeV3Stream(
+            1,
+            512,
+            512,
+            stream =>
+                // Entry 0 points at itself (a SELF cycle).
+                WriteMapEntryV3(
+                    stream,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    (byte)MapEntryFlag.Mapentrytypeselfhunk
+                )
+        );
+
+        ms.Seek(0, SeekOrigin.Begin);
+        var err = Chd.CheckFile(ms, "self-cycle.chd", true, out _, out _, out _);
+        Assert.Equal(ChdError.Chderrinvaliddata, err);
     }
 
     [Fact]

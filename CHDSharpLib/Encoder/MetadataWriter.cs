@@ -295,6 +295,7 @@ public static class MetadataWriter
         foreach (var entry in entries)
         {
             var entryOffset = stream.Position;
+            entry.NextOffset = 0;
             var serialized = entry.Serialize();
             stream.Write(serialized, 0, serialized.Length);
 

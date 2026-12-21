@@ -835,8 +835,10 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         var chainBytes = chain.ToArray();
 
         // The chain is appended after the copied original content, so its absolute start is
-        // the current file length; 'next' pointers reference absolute file offsets.
+        // the current file length; 'next' pointers reference absolute file offsets. With no
+        // entries left, metaoffset must be 0 (not EOF) so readers see an empty metadata set.
         var chainOffset = _stream.Length;
+        var newMetaOffset = entries.Count == 0 ? 0UL : (ulong)chainOffset;
 
         // Patch the 'next' pointers: each entry's 8-byte next field points at the next
         // entry's absolute file offset (the last entry has next = 0).
@@ -877,7 +879,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 _stream.Position = 0;
                 var header = new byte[headerLen];
                 _stream.ReadExactly(header, 0, headerLen);
-                WriteUInt64Be(header, Version >= 5 ? 48u : 36u, (ulong)chainOffset);
+                WriteUInt64Be(header, Version >= 5 ? 48u : 36u, newMetaOffset);
                 if (Version >= 4 && combinedSha1 != null)
                     Array.Copy(combinedSha1, 0, header, Version >= 5 ? 84 : 48, 20);
 
@@ -895,8 +897,9 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                     temp.Write(copyBuf, 0, read);
                 }
 
-                // 3. The new metadata chain at the end.
-                temp.Write(chainBytes, 0, chainBytes.Length);
+                // 3. The new metadata chain at the end (none when the last entry was removed).
+                if (chainBytes.Length > 0)
+                    temp.Write(chainBytes, 0, chainBytes.Length);
                 temp.Flush();
             }
 
@@ -933,7 +936,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
             return ChdError.Chderrcannotopenfile;
         }
 
-        _chd.Metaoffset = (ulong)chainOffset;
+        _chd.Metaoffset = newMetaOffset;
         if (Version >= 4 && combinedSha1 != null)
             Array.Copy(combinedSha1, 0, _chd.Sha1!, 0, 20);
 
@@ -1230,7 +1233,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         foreach (var entry in metadata)
             if (entry is { Tag: "GDDD", IsText: true })
             {
-                var text = entry.GetText().Trim();
+                var text = entry.GetText().TrimEnd('\0').Trim();
 
                 // Support chdman format: "cylinders/heads/sectors/sector_size"
                 if (text.Contains('/'))
@@ -1238,7 +1241,12 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                     var slashParts = text.Split('/');
                     if (
                         slashParts.Length == 4
-                        && uint.TryParse(slashParts[3], out var bps2)
+                        && uint.TryParse(
+                            slashParts[3].Trim(),
+                            NumberStyles.None,
+                            CultureInfo.InvariantCulture,
+                            out var bps2
+                        )
                         && bps2 > 0
                     )
                         return bps2;
@@ -1248,10 +1256,15 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 var parts = text.Split(',');
                 foreach (var p in parts)
                 {
-                    var trimmed = p.Trim();
+                    var trimmed = p.Trim().TrimEnd('\0').Trim();
                     if (
                         trimmed.StartsWith("BPS:", StringComparison.Ordinal)
-                        && uint.TryParse(trimmed.AsSpan(4), out var bps)
+                        && uint.TryParse(
+                            trimmed.AsSpan(4),
+                            NumberStyles.None,
+                            CultureInfo.InvariantCulture,
+                            out var bps
+                        )
                         && bps > 0
                     )
                         return bps;
@@ -1275,10 +1288,33 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         _tracksLoaded = true;
         EnsureMetadataLoaded();
 
-        _tracks = ChdTocParser.ParseTracks(_metadata!, out _isGdRom, out _isLegacyGdRom);
+        try
+        {
+            _tracks = ChdTocParser.ParseTracks(_metadata!, out _isGdRom, out _isLegacyGdRom);
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException)
+        {
+            Log.LogWarning(ex, "Failed to parse CHD track metadata");
+            _tracks = null;
+            _isGdRom = false;
+            _isLegacyGdRom = false;
+        }
+
         _isCd = _tracks != null && !_isGdRom;
-        _isDvd = ChdTocParser.HasDvdMetadata(_metadata!);
-        _isHdd = ChdTocParser.HasHddMetadata(_metadata!);
+        _isDvd = HasMetadataTag("DVD ");
+        _isHdd = HasMetadataTag("GDDD");
+    }
+
+    private bool HasMetadataTag(string tag)
+    {
+        if (_metadata == null)
+            return false;
+
+        foreach (var entry in _metadata)
+            if (string.Equals(entry.Tag, tag, StringComparison.Ordinal))
+                return true;
+
+        return false;
     }
 
     /// <summary>
@@ -1955,16 +1991,32 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 return perr;
         }
 
-        var err = Open(filename, parent, memoryMapped, out chdFile, cancellationToken);
+        ChdError err;
+        try
+        {
+            err = Open(filename, parent, memoryMapped, out chdFile, cancellationToken);
+        }
+        catch
+        {
+            parent?.Dispose();
+            throw;
+        }
+
         if (err != ChdError.Chderrnone)
         {
             parent?.Dispose();
             return err;
         }
 
-        // Transfer ownership of the internally-opened parent to the child.
+        // Transfer ownership of the internally-opened parent to the child only when it is
+        // actually referenced; otherwise dispose it (avoids leaking a stream/mapping).
         if (parent != null)
-            chdFile!._ownsParent = true;
+        {
+            if (chdFile!.RequiresParent)
+                chdFile._ownsParent = true;
+            else
+                parent.Dispose();
+        }
 
         return ChdError.Chderrnone;
     }
@@ -2065,16 +2117,32 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 return perr;
         }
 
-        var err = Open(filename, parent, out chdFile, cancellationToken);
+        ChdError err;
+        try
+        {
+            err = Open(filename, parent, out chdFile, cancellationToken);
+        }
+        catch
+        {
+            parent?.Dispose();
+            throw;
+        }
+
         if (err != ChdError.Chderrnone)
         {
             parent?.Dispose();
             return err;
         }
 
-        // Transfer ownership of the internally-opened parent to the child.
+        // Transfer ownership of the internally-opened parent to the child only when it is
+        // actually referenced; otherwise dispose it (avoids leaking a stream/mapping).
         if (parent != null)
-            chdFile!._ownsParent = true;
+        {
+            if (chdFile!.RequiresParent)
+                chdFile._ownsParent = true;
+            else
+                parent.Dispose();
+        }
 
         return ChdError.Chderrnone;
     }
@@ -2559,7 +2627,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         return ChdError.Chderrnone;
     }
 
-    private static ChdError LinkSelfBlocks(ChdHeader chd)
+    internal static ChdError LinkSelfBlocks(ChdHeader chd)
     {
         foreach (var me in chd.Map)
             if (me.Comptype == CompressionType.Compressionself)
@@ -2570,7 +2638,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                 // Phase 6.1 hardening: reject SELF chains that cycle. ReadBlock resolves
                 // SELF references recursively, so a crafted map whose SELF entries point
                 // at themselves (or form a ring) would recurse forever. A valid chain is
-                // strictly acyclic and at most Map.Length hops long — walking it with a
+                // strictly acyclic and at most Map.Length hops long - walking it with a
                 // hop cap of Map.Length detects any cycle without extra memory.
                 var cursor = chd.Map[me.Offset];
                 var hops = 1;
@@ -2582,10 +2650,11 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
                     cursor = chd.Map[cursor.Offset];
                 }
 
-                var self = chd.Map[me.Offset];
-                me.SelfMapEntry = self;
-                if (self.Comptype == CompressionType.Compressiontype2Nd)
-                    me.SecondaryReader = self.SecondaryReader;
+                // Link directly to the terminal data entry so reads never recurse through a
+                // long chain of SELF aliases.
+                me.SelfMapEntry = cursor;
+                if (cursor.Comptype == CompressionType.Compressiontype2Nd)
+                    me.SecondaryReader = cursor.SecondaryReader;
             }
 
         return ChdError.Chderrnone;
@@ -3078,7 +3147,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
             return null;
 
         var fileLength = (ulong)(_precache?.Length ?? _stream.Length);
-        if (dataEntry.Offset + dataEntry.Length > fileLength)
+        if (dataEntry.Offset > fileLength || dataEntry.Length > fileLength - dataEntry.Offset)
             return null;
 
         var raw = new byte[dataEntry.Length];
@@ -3124,7 +3193,7 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
             return null;
 
         var fileLength = (ulong)(_precache?.Length ?? _stream.Length);
-        if (dataEntry.Offset + dataEntry.Length > fileLength)
+        if (dataEntry.Offset > fileLength || dataEntry.Length > fileLength - dataEntry.Offset)
             return null;
 
         var raw = new byte[dataEntry.Length];
@@ -3459,7 +3528,16 @@ public sealed class ChdFile : IDisposable, IAsyncDisposable
         CancellationToken cancellationToken = default
     )
     {
-        var lba = CdRomAddress.MsfToLba(m, s, f);
+        int lba;
+        try
+        {
+            lba = CdRomAddress.MsfToLba(m, s, f);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return ChdError.Chderrinvalidparameter;
+        }
+
         if (lba < 0)
             return ChdError.Chderrinvalidparameter;
 

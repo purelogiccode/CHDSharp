@@ -31,7 +31,14 @@ internal sealed class AvHuffEncoder
     /// <summary>Raw ('chav') data size for one frame: header + metadata + audio + video.</summary>
     internal static uint RawDataSize(uint width, uint height, uint channels, uint numSamples)
     {
-        return 12 + channels * numSamples * 2 + width * height * 2;
+        var size =
+            12UL + (ulong)channels * numSamples * 2UL + (ulong)width * height * 2UL;
+        if (size > uint.MaxValue)
+            throw new InvalidDataException(
+                $"AVHuff frame geometry ({width}x{height}, {channels} channels, {numSamples} samples) is too large"
+            );
+
+        return (uint)size;
     }
 
     /// <summary>
@@ -111,6 +118,31 @@ internal sealed class AvHuffEncoder
         uint samples = ReadU16Be(source[6..]);
         uint width = ReadU16Be(source[8..]);
         uint height = ReadU16Be(source[10..]);
+        if (channels > 16)
+            throw new InvalidDataException("AVHuff channels exceed the maximum of 16");
+        if (width > 0 && width % 2 != 0)
+            throw new InvalidDataException("AVHuff video width must be even");
+        if (channels > 0 && samples is > 0 and < 16)
+            throw new InvalidDataException(
+                "AVHuff audio sample count is below the FLAC minimum of 16"
+            );
+
+        var requiredSource =
+            12UL
+            + metaSize
+            + (ulong)channels * samples * 2UL
+            + (ulong)width * height * 2UL;
+        if (requiredSource > (ulong)source.Length)
+            throw new InvalidDataException("AVHuff 'chav' source is truncated");
+
+        var requiredDest =
+            Math.Min(
+                int.MaxValue,
+                10L + 2L * channels + metaSize
+            );
+        if (dest.Length < requiredDest)
+            throw new InvalidDataException("AVHuff destination buffer is too small");
+
         var body = source[12..];
 
         dest[0] = (byte)metaSize;
@@ -124,6 +156,9 @@ internal sealed class AvHuffEncoder
         // copy the metadata first
         if (metaSize > 0)
         {
+            if (dstOffs + (int)metaSize > dest.Length)
+                throw new InvalidDataException("AVHuff destination buffer is too small");
+
             body[..(int)metaSize].CopyTo(dest[dstOffs..]);
             body = body[(int)metaSize..];
             dstOffs += (int)metaSize;
@@ -132,6 +167,11 @@ internal sealed class AvHuffEncoder
         // encode the audio channels
         if (channels > 0)
         {
+            if (samples < 16)
+                throw new InvalidDataException(
+                    "AVHuff audio sample count is below the FLAC minimum of 16"
+                );
+
             EncodeAudio(body, (int)channels, (int)samples, dest, dstOffs);
 
             // advance past the audio data (tree size 0xFFFF means FLAC: no tree bytes stored)
@@ -174,6 +214,11 @@ internal sealed class AvHuffEncoder
         int dstOffs
     )
     {
+        if (channels is < 1 or > 16 || samples < 16)
+            throw new InvalidDataException("Invalid AVHuff audio channel/sample configuration");
+        if (dest.Length < 10 + 2 * channels)
+            throw new InvalidDataException("AVHuff destination buffer is too small");
+
         // set huffman tree size to 0xffff to indicate FLAC
         dest[8] = 0xFF;
         dest[9] = 0xFF;
@@ -225,7 +270,14 @@ internal sealed class AvHuffEncoder
         int dstOffs
     )
     {
-        var videoRegionSize = width * height * 2;
+        if (width <= 0 || height <= 0 || width % 2 != 0)
+            throw new InvalidDataException("Invalid AVHuff video geometry");
+
+        var videoRegionSize64 = (long)width * height * 2;
+        if (videoRegionSize64 > int.MaxValue || source.Length < videoRegionSize64)
+            throw new InvalidDataException("AVHuff video data is truncated or too large");
+
+        var videoRegionSize = (int)videoRegionSize64;
 
         // set up the output; first byte is 0x80 to indicate lossless encoding
         var scratch = new byte[videoRegionSize];

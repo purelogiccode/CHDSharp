@@ -321,12 +321,10 @@ internal static partial class Program
                     return 0;
                 case "dumpmeta":
                     DumpMetaTest(cmdArgs);
-                    serilogLogger.Information("Done:  Time = {Time}", sw.Elapsed.TotalSeconds);
+                    // No trailing console line: without -o, dumpmeta writes raw metadata bytes to stdout.
                     return 0;
                 case "hash":
-                    HashTest(cmdArgs);
-                    serilogLogger.Information("Done:  Time = {Time}", sw.Elapsed.TotalSeconds);
-                    return 0;
+                    return HashTest(cmdArgs) ? 0 : 1;
                 case "batch":
                 {
                     var (inp, outp, rest) = ParseCreateArgs(cmdArgs);
@@ -457,12 +455,18 @@ internal static partial class Program
     private static void VerifyList(string listFile)
     {
         var log = Log.Logger;
+        if (string.IsNullOrWhiteSpace(listFile))
+        {
+            log.UserError("list requires a text file of .chd paths");
+            return;
+        }
+
         string[] lines;
         try
         {
             lines = File.ReadAllLines(listFile);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
             log.UserError("Cannot read list file {Path}: {Message}", listFile, ex.Message);
             return;
@@ -956,14 +960,22 @@ internal static partial class Program
             );
         }
 
-        // chdman.cpp:1892 — createraw requires unitsize when no parent
+        // chdman.cpp:1892 - createraw requires unitsize when no parent
         var hunkExplicit = options.Contains("--hunksize") || options.Contains("-hs") ||
                            options.Contains("--hunk-size");
         var unitExplicit = options.Contains("--unitsize") || options.Contains("-us") ||
                            options.Contains("--unit-size");
-        // --dvd forces 2048-byte units (like createdvd), so unitsize is considered supplied when -d is set
-        if (dvd && !unitExplicit)
+        // --dvd forces 2048-byte units (like createdvd) before hunk default/comparisons are derived.
+        if (dvd)
+        {
+            if (unitExplicit && unitBytes != 2048u)
+                log.UserError(
+                    "  --unitsize/-us overridden by --dvd (was {Old}, now 2048)",
+                    unitBytes
+                );
+            unitBytes = 2048u;
             unitExplicit = true;
+        }
 
         if (!unitExplicit && parentPath == null)
         {
@@ -971,15 +983,30 @@ internal static partial class Program
             return false;
         }
 
-        // dvd overrides unit size before hunk default is computed (parse_hunk_size granularity)
-        if (dvd && unitBytes == 512u)
-            unitBytes = 2048u;
-
         // chdman.cpp:1888-1906 parse_hunk_size + chdman.cpp:1897 unit mismatch
         ChdHeaderInfo? parentHdrRaw = null;
-        if (parentPath != null && File.Exists(parentPath))
-            if (Chd.ReadHeader(parentPath, out var ph) == ChdError.Chderrnone)
-                parentHdrRaw = ph;
+        if (parentPath != null)
+        {
+            ChdHeaderInfo? ph = null;
+            var phErr = File.Exists(parentPath)
+                ? Chd.ReadHeader(parentPath, out ph)
+                : ChdError.Chderrfilenotfound;
+            if (phErr != ChdError.Chderrnone || ph == null)
+            {
+                Console.Error.WriteLine(
+                    $"Error: Unable to open output parent CHD '{parentPath}': {phErr.GetMessage()}");
+                log.UserError(
+                    "Unable to open output parent CHD '{Path}': {Error}",
+                    parentPath,
+                    phErr.GetMessage());
+                return false;
+            }
+
+            parentHdrRaw = ph;
+        }
+
+        if (!unitExplicit && parentHdrRaw != null)
+            unitBytes = parentHdrRaw.UnitBytes;
 
         if (parentHdrRaw != null && parentHdrRaw.UnitBytes != unitBytes)
         {
@@ -1033,6 +1060,47 @@ internal static partial class Program
             return false;
         }
 
+        long inputFileLength;
+        try
+        {
+            inputFileLength = new FileInfo(inputPath).Length;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            log.UserError("--create failed: {Message}", ex.Message);
+            return false;
+        }
+
+        if (
+            !TryResolveInputSlice(
+                inputFileLength,
+                hunkBytes,
+                inputStartBytes,
+                inputStartHunk,
+                inputLengthBytes,
+                inputLengthHunks,
+                out var resolvedStart,
+                out var resolvedLength,
+                out var sliceError
+            )
+        )
+        {
+            Console.Error.WriteLine($"Error: {sliceError}");
+            log.UserError("{Message}", sliceError!);
+            return false;
+        }
+
+        if (resolvedLength % unitBytes != 0)
+        {
+            Console.Error.WriteLine(
+                $"Error: Data size {BigintString((ulong)resolvedLength)} is not divisible by unit size {unitBytes}");
+            log.UserError(
+                "Data size {Size} is not divisible by unit size {Unit}",
+                (ulong)resolvedLength,
+                unitBytes);
+            return false;
+        }
+
         // -c auto: detect the platform and pick the smart codec preset (CHDlite parity).
         if (string.Equals(codecs, "auto", StringComparison.OrdinalIgnoreCase))
         {
@@ -1076,23 +1144,16 @@ internal static partial class Program
             if (parentPath != null)
                 encodeOptions.ParentPath = parentPath;
 
-            if (inputStartBytes.HasValue)
-                encodeOptions.InputStartBytes = inputStartBytes.Value;
+            if (inputStartBytes.HasValue || inputStartHunk.HasValue)
+                encodeOptions.InputStartBytes = resolvedStart;
 
-            if (inputLengthBytes.HasValue)
-                encodeOptions.InputLengthBytes = inputLengthBytes.Value;
+            if (inputLengthBytes.HasValue || inputLengthHunks.HasValue)
+                encodeOptions.InputLengthBytes = resolvedLength;
 
             if (dvd)
             {
                 // --dvd (createdvd parity): force 'DVD ' metadata and a 2048-byte unit size.
                 encodeOptions.Metadata = [MetadataWriter.BuildDvdMetadata()];
-                if (unitBytes != 2048u && unitBytes != 512u)
-                    log.UserError(
-                        "  --unitsize/-us overridden by --dvd (was {Old}, now 2048)",
-                        unitBytes
-                    );
-
-                unitBytes = 2048;
             }
             else if (templateId.HasValue)
             {
@@ -1121,8 +1182,13 @@ internal static partial class Program
             VerifyResultChd(outputPath, parentPath);
             return true;
         }
+        catch (Exception ex) when (ex is InvalidDataException or FileNotFoundException or ArgumentException)
+        {
+            log.UserError("--create failed: {Message}", ex.Message);
+            return false;
+        }
         catch (Exception ex)
-            when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+            when (ex is IOException or UnauthorizedAccessException)
         {
             log.Warning("--create failed: {Message}", ex.Message);
             return false;
@@ -1472,9 +1538,11 @@ internal static partial class Program
 
         // chdman.cpp:1980/1998/2012/2016 parent + hunk handling (parse_hunk_size)
         ChdHeaderInfo? parentHdrHd = null;
-        if (outputParentPath != null && File.Exists(outputParentPath))
-            if (Chd.ReadHeader(outputParentPath, out var phHd) == ChdError.Chderrnone)
-                parentHdrHd = phHd;
+        if (
+            outputParentPath != null
+            && !TryReadParentHeader("createhd", outputParentPath, out parentHdrHd)
+        )
+            return false;
 
         if (outputParentPath != null)
         {
@@ -1557,6 +1625,23 @@ internal static partial class Program
             return false;
         }
 
+        if (
+            inputPath == null
+            && (
+                inputStartBytes.HasValue
+                || inputStartHunk.HasValue
+                || inputLengthBytes.HasValue
+                || inputLengthHunks.HasValue
+            )
+        )
+        {
+            Console.Error.WriteLine(
+                "Error: Input start/length cannot be specified when no input file is supplied");
+            log.UserError(
+                "Input start/length cannot be specified when no input file is supplied");
+            return false;
+        }
+
         // If --input is provided, convert raw input to CHD
         if (inputPath != null)
         {
@@ -1587,35 +1672,52 @@ internal static partial class Program
                 if (outputParentPath != null)
                     encodeOptions.ParentPath = outputParentPath;
 
-                if (inputStartBytes.HasValue)
-                    encodeOptions.InputStartBytes = inputStartBytes.Value;
-                else if (inputStartHunk.HasValue)
-                    encodeOptions.InputStartBytes = inputStartHunk.Value * hunkBytes;
+                long fiLen;
+                try
+                {
+                    fiLen = new FileInfo(inputPath).Length;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    log.UserError("createhd failed: {Message}", ex.Message);
+                    return false;
+                }
 
-                if (inputLengthBytes.HasValue)
-                    encodeOptions.InputLengthBytes = inputLengthBytes.Value;
-                else if (inputLengthHunks.HasValue)
-                    encodeOptions.InputLengthBytes = inputLengthHunks.Value * hunkBytes;
+                if (
+                    !TryResolveInputSlice(
+                        fiLen,
+                        hunkBytes,
+                        inputStartBytes,
+                        inputStartHunk,
+                        inputLengthBytes,
+                        inputLengthHunks,
+                        out var resolvedStart,
+                        out var resolvedLength,
+                        out var sliceError
+                    )
+                )
+                {
+                    Console.Error.WriteLine($"Error: {sliceError}");
+                    log.UserError("{Message}", sliceError!);
+                    return false;
+                }
+
+                if (inputStartBytes.HasValue || inputStartHunk.HasValue)
+                    encodeOptions.InputStartBytes = resolvedStart;
+
+                if (inputLengthBytes.HasValue || inputLengthHunks.HasValue)
+                    encodeOptions.InputLengthBytes = resolvedLength;
 
                 if (taskCount.HasValue)
                     encodeOptions.TaskCount = taskCount;
 
-                // chdman.cpp:2052-2096 — IDENT prefill from parent + explicit file, parent GDDD fallback, filesize%sector, guess_chs
-                ulong inputFilesize;
+                // chdman.cpp:2052-2096 - IDENT prefill from parent + explicit file, parent GDDD fallback, filesize%sector, guess_chs
+                var inputFilesize = (ulong)resolvedLength;
+                if (inputFilesize == 0)
                 {
-                    var fiLen = new FileInfo(inputPath).Length;
-                    long startBytes = 0;
-                    if (inputStartBytes.HasValue)
-                        startBytes = inputStartBytes.Value;
-                    else if (inputStartHunk.HasValue)
-                        startBytes = inputStartHunk.Value * hunkBytes;
-                    var avail = fiLen > startBytes ? (ulong)(fiLen - startBytes) : 0UL;
-                    if (inputLengthBytes.HasValue)
-                        inputFilesize = Math.Min(avail, (ulong)inputLengthBytes.Value);
-                    else if (inputLengthHunks.HasValue)
-                        inputFilesize = Math.Min(avail, (ulong)inputLengthHunks.Value * hunkBytes);
-                    else
-                        inputFilesize = avail;
+                    Console.Error.WriteLine("Error: Input image contains no data (0 bytes)");
+                    log.UserError("Input image contains no data (0 bytes)");
+                    return false;
                 }
 
                 byte[]? inputIdentData = null;
@@ -1738,13 +1840,6 @@ internal static partial class Program
                     totalSectors;
                 if (needGuess)
                 {
-                    if (inputFilesize == 0)
-                    {
-                        Console.Error.WriteLine("Error: Can't guess CHS values because there is no input file");
-                        log.UserError("Can't guess CHS values because there is no input file");
-                        return false;
-                    }
-
                     var geo = MetadataWriter.GuessChs(inputFilesize, finalSectorSize);
                     totalCyl = geo.Cylinders;
                     totalHeads = geo.Heads;
@@ -1813,8 +1908,13 @@ internal static partial class Program
                 VerifyResultChd(outputPath, outputParentPath);
                 return true;
             }
+            catch (Exception ex) when (ex is InvalidDataException or FileNotFoundException or ArgumentException)
+            {
+                log.UserError("createhd failed: {Message}", ex.Message);
+                return false;
+            }
             catch (Exception ex)
-                when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+                when (ex is IOException or UnauthorizedAccessException)
             {
                 log.Warning("createhd failed: {Message}", ex.Message);
                 return false;
@@ -2100,11 +2200,17 @@ internal static partial class Program
 
             logger.LogSummary();
             log.Information("  Created {Size:N0} bytes", new FileInfo(outputPath).Length);
-            VerifyResultChd(outputPath);
+            VerifyResultChd(outputPath, outputParentPath);
             return true;
         }
         catch (Exception ex)
-            when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+            when (ex is InvalidDataException or FileNotFoundException or ArgumentException)
+        {
+            log.UserError("--createhd failed: {Message}", ex.Message);
+            return false;
+        }
+        catch (Exception ex)
+            when (ex is IOException or UnauthorizedAccessException)
         {
             log.Warning("--createhd failed: {Message}", ex.Message);
             return false;
@@ -2180,9 +2286,11 @@ internal static partial class Program
         var hunkExplicitCd = options.Contains("--hunksize") || options.Contains("-hs") ||
                              options.Contains("--hunk-size");
         ChdHeaderInfo? parentHdrCd = null;
-        if (parentPath != null && File.Exists(parentPath))
-            if (Chd.ReadHeader(parentPath, out var phCd) == ChdError.Chderrnone)
-                parentHdrCd = phCd;
+        if (
+            parentPath != null
+            && !TryReadParentHeader("createcd", parentPath, out parentHdrCd)
+        )
+            return false;
 
         if (parentHdrCd != null && parentHdrCd.UnitBytes != CdConstants.FrameSize)
         {
@@ -2279,13 +2387,13 @@ internal static partial class Program
         // malformed CUE/GDI/TOC, truncated BIN/WAV, missing referenced file) are user-input
         // errors: the same input fails the same way in chdman, so they must not be reported
         // as application defects.
-        catch (Exception ex) when (ex is InvalidDataException or FileNotFoundException)
+        catch (Exception ex) when (ex is InvalidDataException or FileNotFoundException or ArgumentException)
         {
             log.UserError("--createcd failed: {Message}", ex.Message);
             return false;
         }
         catch (Exception ex)
-            when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+            when (ex is IOException or UnauthorizedAccessException)
         {
             log.Warning("--createcd failed: {Message}", ex.Message);
             return false;
@@ -2515,7 +2623,7 @@ internal static partial class Program
                 info.MaxSamplesPerFrame
             );
             log.Information("  Created ({File:N0} bytes)", new FileInfo(outputPath).Length);
-            VerifyResultChd(outputPath);
+            VerifyResultChd(outputPath, outputParentPath);
         }
         catch (Exception ex)
             when (ex
@@ -3373,9 +3481,11 @@ internal static partial class Program
             // chdman.cpp:2474-2477 parse_hunk_size + factor check for copy (also validates parent inheritance)
             {
                 ChdHeaderInfo? outParentHdr = null;
-                if (outputParentPath != null && File.Exists(outputParentPath))
-                    if (Chd.ReadHeader(outputParentPath, out var phCopy) == ChdError.Chderrnone)
-                        outParentHdr = phCopy;
+                if (
+                    outputParentPath != null
+                    && !TryReadParentHeader("copy", outputParentPath, out outParentHdr)
+                )
+                    return false;
 
                 uint effectiveHunk;
                 if (hunkSize.HasValue)
@@ -3565,6 +3675,13 @@ internal static partial class Program
     {
         var log = Log.Logger;
         var file = ParseInput(args, 0);
+        if (string.IsNullOrWhiteSpace(file))
+        {
+            Console.Error.WriteLine("Error: Required parameters missing");
+            log.UserError("verify requires a .chd file path");
+            PrintCommandHelp("verify");
+            return false;
+        }
         // chdman.cpp:3508 strict validation for verify: valid {input, inputparent, fix}
         {
             var verifyDefs = new Dictionary<string, (string canonical, bool hasParam)>(StringComparer.Ordinal)
@@ -3671,6 +3788,14 @@ internal static partial class Program
     {
         var log = Log.Logger;
         var file = ParseInput(args, 0);
+        if (string.IsNullOrWhiteSpace(file))
+        {
+            Console.Error.WriteLine("Error: Required parameters missing");
+            log.UserError("info requires a .chd file path");
+            PrintCommandHelp("info");
+            return false;
+        }
+
         var verbose = false;
         {
             var infoDefs = new Dictionary<string, (string canonical, bool hasParam)>(StringComparer.Ordinal)
@@ -4138,10 +4263,16 @@ internal static partial class Program
             return;
         }
 
+        if (tag is not { Length: 4 })
+        {
+            log.UserError("dumpmeta requires a 4-character tag (--tag)");
+            return;
+        }
+
         var err = ChdFile.Open(file, out var chd);
         if (err != ChdError.Chderrnone || chd == null)
         {
-            log.Warning("dumpmeta: open failed: {Error}", err);
+            log.UserError("dumpmeta: open failed: {Error}", err);
             return;
         }
 
@@ -4150,7 +4281,34 @@ internal static partial class Program
             err = chd.GetMetadata(tag, index, out var entry);
             if (err != ChdError.Chderrnone || entry == null)
             {
-                log.Warning("dumpmeta: {Error}", err);
+                log.UserError("dumpmeta: metadata not found ({Error})", err);
+                return;
+            }
+
+            if (outFile == null)
+            {
+                using var stdout = Console.OpenStandardOutput();
+                stdout.Write(entry.Data, 0, entry.Data.Length);
+                stdout.Flush();
+                return;
+            }
+
+            if (File.Exists(outFile) && !force)
+            {
+                log.UserError(
+                    "Output file already exists: {Path} (use --force to overwrite)",
+                    outFile
+                );
+                return;
+            }
+
+            try
+            {
+                File.WriteAllBytes(outFile, entry.Data);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                log.UserError("dumpmeta: cannot write output file {Path}: {Message}", outFile, ex.Message);
                 return;
             }
 
@@ -4160,28 +4318,7 @@ internal static partial class Program
                 entry.Flags,
                 entry.Data.Length
             );
-            if (outFile != null)
-            {
-                if (File.Exists(outFile) && !force)
-                {
-                    log.UserError(
-                        "Output file already exists: {Path} (use --force to overwrite)",
-                        outFile
-                    );
-                    return;
-                }
-
-                File.WriteAllBytes(outFile, entry.Data);
-                log.Information("  Wrote {Length} bytes to {Path}", entry.Data.Length, outFile);
-            }
-            else if (entry.IsText)
-            {
-                log.Information("{Text}", entry.GetText());
-            }
-            else
-            {
-                log.Information("  (binary payload; use -o to write it to a file)");
-            }
+            log.Information("  Wrote {Length} bytes to {Path}", entry.Data.Length, outFile);
         }
     }
 
@@ -4189,7 +4326,7 @@ internal static partial class Program
     ///     Computes hashes over a CHD's content (CHDlite <c>hash_content</c> parity) with
     ///     text/JSON/SFV output, optionally per-track for CD images.
     /// </summary>
-    private static void HashTest(string[] args)
+    private static bool HashTest(string[] args)
     {
         var log = Log.Logger;
         string? file = null;
@@ -4232,8 +4369,14 @@ internal static partial class Program
                                     "Unknown hash type: {Name} (valid: sha1, sha256, crc32, xxh3)",
                                     name
                                 );
-                                return;
+                                return false;
                         }
+
+                    if (types == ChdHashType.None)
+                    {
+                        log.UserError("--hashes must specify at least one hash type");
+                        return false;
+                    }
 
                     hashes = types;
                     break;
@@ -4243,7 +4386,7 @@ internal static partial class Program
                     if (format is not ("text" or "json" or "sfv"))
                     {
                         log.UserError("Invalid result format [{Format}] (text|json|sfv)", format);
-                        return;
+                        return false;
                     }
 
                     break;
@@ -4258,13 +4401,22 @@ internal static partial class Program
                     }
 
                     log.UserError("Unknown option: {Option}", args[i]);
-                    return;
+                    return false;
             }
 
         if (file == null)
         {
             log.UserError("hash requires --input <file>");
-            return;
+            return false;
+        }
+
+        if (
+            string.Equals(format, "sfv", StringComparison.Ordinal)
+            && (hashes & ChdHashType.Crc32) == ChdHashType.None
+        )
+        {
+            log.UserError("sfv output requires crc32; use --hashes crc32");
+            return false;
         }
 
         IReadOnlyList<ChdHashResult> results;
@@ -4273,10 +4425,10 @@ internal static partial class Program
             results = Chd.ComputeHashes(file, hashes, perTrack: perTrack);
         }
         catch (Exception ex)
-            when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+            when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
         {
-            log.Warning("hash failed: {Message}", ex.Message);
-            return;
+            log.UserError("hash failed: {Message}", ex.Message);
+            return false;
         }
 
         switch (format)
@@ -4318,8 +4470,6 @@ internal static partial class Program
                         : Path.GetFileName(file);
                     if (r.Crc32 is { } crc)
                         log.Information("{Name} {Crc:X8}", name, crc);
-                    else
-                        log.UserError("sfv output requires crc32; use --hashes crc32");
                 }
 
                 break;
@@ -4342,6 +4492,8 @@ internal static partial class Program
 
                 break;
         }
+
+        return true;
     }
 
     /// <summary>
@@ -4353,6 +4505,7 @@ internal static partial class Program
         var log = Log.Logger;
         var action = "extract";
         string? codecs = null;
+        int? taskCount = null;
         for (var i = 0; i < options.Length; i++)
             switch (options[i])
             {
@@ -4368,6 +4521,24 @@ internal static partial class Program
                 case "--compression" or "-c" or "--codecs" when i + 1 < options.Length:
                     codecs = options[++i];
                     break;
+                case "--numprocessors" or "-np" or "--tasks" or "-t"
+                    when i + 1 < options.Length:
+                    if (
+                        !int.TryParse(
+                            options[++i],
+                            NumberStyles.Integer,
+                            CultureInfo.InvariantCulture,
+                            out var parsedTasks
+                        )
+                        || parsedTasks is < 1 or > 64
+                    )
+                    {
+                        log.UserError("Invalid task count (1-64): {Value}", options[i]);
+                        return;
+                    }
+
+                    taskCount = parsedTasks;
+                    break;
                 default:
                     log.UserError("Unknown option: {Option}", options[i]);
                     return;
@@ -4379,18 +4550,26 @@ internal static partial class Program
             return;
         }
 
-        Directory.CreateDirectory(outputDir);
-
         var files = new List<string>();
-        if (string.Equals(action, "extract", StringComparison.Ordinal))
-            // Extract mode: only .chd files can be extracted
-            files.AddRange(Directory.GetFiles(inputDir, "*.chd", SearchOption.TopDirectoryOnly));
-        else
-            // Create mode: .cue/.gdi/.iso are source formats; .chd files should not be re-encoded
-            foreach (var pattern in new[] { "*.cue", "*.gdi", "*.iso" })
-                files.AddRange(
-                    Directory.GetFiles(inputDir, pattern, SearchOption.TopDirectoryOnly)
-                );
+        try
+        {
+            Directory.CreateDirectory(outputDir);
+
+            if (string.Equals(action, "extract", StringComparison.Ordinal))
+                // Extract mode: only .chd files can be extracted
+                files.AddRange(Directory.GetFiles(inputDir, "*.chd", SearchOption.TopDirectoryOnly));
+            else
+                // Create mode: .cue/.gdi/.iso are source formats; .chd files should not be re-encoded
+                foreach (var pattern in new[] { "*.cue", "*.gdi", "*.iso" })
+                    files.AddRange(
+                        Directory.GetFiles(inputDir, pattern, SearchOption.TopDirectoryOnly)
+                    );
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            log.UserError("Batch directory error: {Message}", ex.Message);
+            return;
+        }
 
         if (files.Count == 0)
         {
@@ -4404,8 +4583,8 @@ internal static partial class Program
             return;
         }
 
-        // concurrent = clamp(cores/4, 1..4), like CHDlite's auto-batch.
-        var workers = Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
+        // concurrent = clamp(cores/4, 1..4), like CHDlite's auto-batch, unless overridden.
+        var workers = taskCount ?? Math.Clamp(Environment.ProcessorCount / 4, 1, 4);
         var queue = new ConcurrentQueue<string>(files);
         var failures = new ConcurrentQueue<string>();
         var processed = 0;
@@ -4439,6 +4618,10 @@ internal static partial class Program
                         else
                         {
                             var codecTags = ChdCodecs.ParseCodecTags(codecs);
+                            var encodeOptions = new ChdEncodeOptions();
+                            if (taskCount.HasValue)
+                                encodeOptions.TaskCount = taskCount.Value;
+
                             if (
                                 input.EndsWith(".cue", StringComparison.OrdinalIgnoreCase)
                                 || input.EndsWith(".gdi", StringComparison.OrdinalIgnoreCase)
@@ -4446,12 +4629,12 @@ internal static partial class Program
                             )
                             {
                                 var outChd = Path.Combine(outputDir, baseName + ".chd");
-                                ChdEncoder.EncodeCd(input, outChd, codecTags: codecTags);
+                                ChdEncoder.EncodeCd(input, outChd, codecTags: codecTags, options: encodeOptions);
                             }
                             else
                             {
                                 var outChd = Path.Combine(outputDir, baseName + ".chd");
-                                ChdEncoder.EncodeRaw(input, outChd, codecTags: codecTags);
+                                ChdEncoder.EncodeRaw(input, outChd, codecTags: codecTags, options: encodeOptions);
                             }
                         }
 
@@ -4556,6 +4739,12 @@ internal static partial class Program
             return;
         }
 
+        if (text == null && inputFile == null)
+        {
+            log.UserError("addmeta: specify either --valuetext or --valuefile");
+            return;
+        }
+
         byte[] data;
         if (inputFile != null)
         {
@@ -4563,9 +4752,9 @@ internal static partial class Program
             {
                 data = File.ReadAllBytes(inputFile);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                log.Warning("Cannot read metadata file {Path}: {Message}", inputFile, ex.Message);
+                log.UserError("Cannot read metadata file {Path}: {Message}", inputFile, ex.Message);
                 return;
             }
         }
@@ -4587,7 +4776,7 @@ internal static partial class Program
         var err = ChdFile.Open(file, out var chd);
         if (err != ChdError.Chderrnone || chd == null)
         {
-            log.Warning("addmeta: open failed: {Error}", err);
+            log.UserError("addmeta: open failed: {Error}", err);
             return;
         }
 
@@ -4597,7 +4786,7 @@ internal static partial class Program
             err = chd.SetMetadata(tag, data, index, flags);
             if (err != ChdError.Chderrnone)
             {
-                log.Warning("addmeta failed: {Error}", err);
+                log.UserError("addmeta failed: {Error}", err);
                 return;
             }
 
@@ -4660,7 +4849,7 @@ internal static partial class Program
         var err = ChdFile.Open(file, out var chd);
         if (err != ChdError.Chderrnone || chd == null)
         {
-            log.Warning("delmeta: open failed: {Error}", err);
+            log.UserError("delmeta: open failed: {Error}", err);
             return;
         }
 
@@ -4669,7 +4858,7 @@ internal static partial class Program
             err = chd.DeleteMetadata(tag, index);
             if (err != ChdError.Chderrnone)
             {
-                log.Warning("delmeta failed: {Error}", err);
+                log.UserError("delmeta failed: {Error}", err);
                 return;
             }
 
@@ -4900,20 +5089,39 @@ internal static partial class Program
         };
     }
 
+    private static readonly HashSet<string> ValueTakingOptions = new(StringComparer.Ordinal)
+    {
+        "--action", "--chs", "-chs", "--codecs", "--compression", "-c",
+        "--hashes", "--hunk-size", "--hunksize", "-hs", "--ident", "-id",
+        "--index", "-ix", "--input", "-i", "--inputbytes", "-ib",
+        "--inputframes", "-if", "--inputhunks", "-ih", "--inputparent", "-ip",
+        "--inputstartbyte", "-isb", "--inputstartframe", "-isf",
+        "--inputstarthunk", "-ish", "--numprocessors", "-np", "--tasks", "-t",
+        "--output", "-o", "--outputbin", "-ob", "--outputparent", "-op",
+        "--result", "--sectorsize", "--size", "-s", "--ss", "--tag", "--template",
+        "-tp", "--unit-size", "--unitsize", "-us", "--valuefile", "-vf",
+        "--valuetext", "-vt"
+    };
+
     /// <summary>Gets an input file path from a named <c>--input</c>/<c>-i</c> flag or a positional argument.</summary>
     private static string ParseInput(string[] args, int positionalIndex)
     {
-        // Check for --input/-i flag first
-        for (var i = 0; i < args.Length - 1; i++)
-            if (args[i] is "--input" or "-i")
-                return args[i + 1].Replace("\"", "");
+        // Check for --input/-i flag first, but only for the primary input slot.
+        if (positionalIndex == 0)
+            for (var i = 0; i < args.Length - 1; i++)
+                if (args[i] is "--input" or "-i")
+                    return args[i + 1].Replace("\"", "");
 
-        // Fall back to positional
+        // Fall back to positional arguments, skipping option values.
         var pos = 0;
         for (var i = 0; i < args.Length; i++)
         {
             if (args[i].StartsWith('-'))
+            {
+                if (ValueTakingOptions.Contains(args[i]) && i + 1 < args.Length)
+                    i++;
                 continue;
+            }
 
             if (pos == positionalIndex)
                 return args[i].Replace("\"", "");
@@ -4922,6 +5130,120 @@ internal static partial class Program
         }
 
         return "";
+    }
+
+    private static bool TryReadParentHeader(
+        string command,
+        string parentPath,
+        out ChdHeaderInfo? header
+    )
+    {
+        header = null;
+        if (!File.Exists(parentPath))
+        {
+            Console.Error.WriteLine(
+                $"Error: Unable to open output parent CHD '{parentPath}': file not found");
+            Log.Logger.UserError(
+                "{Command}: output parent CHD not found: {Path}",
+                command,
+                parentPath
+            );
+            return false;
+        }
+
+        var err = Chd.ReadHeader(parentPath, out header);
+        if (err != ChdError.Chderrnone || header == null)
+        {
+            Console.Error.WriteLine(
+                $"Error: Unable to open output parent CHD '{parentPath}': {err.GetMessage()}");
+            Log.Logger.UserError(
+                "{Command}: unable to read output parent CHD '{Path}': {Error}",
+                command,
+                parentPath,
+                err.GetMessage()
+            );
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    ///     Resolves and validates an input slice (chdman <c>parse_input_start_end</c> parity).
+    ///     An empty source with no explicit slice is passed through so the encoder reports the
+    ///     library's standard empty-input error.
+    /// </summary>
+    private static bool TryResolveInputSlice(
+        long fileLength,
+        uint hunkBytes,
+        long? inputStartBytes,
+        long? inputStartHunk,
+        long? inputLengthBytes,
+        long? inputLengthHunks,
+        out long inputStart,
+        out long inputLength,
+        out string? error
+    )
+    {
+        inputStart = 0;
+        inputLength = 0;
+        error = null;
+        try
+        {
+            if (inputStartBytes.HasValue)
+                inputStart = inputStartBytes.Value;
+            else if (inputStartHunk.HasValue)
+                inputStart = checked(inputStartHunk.Value * hunkBytes);
+        }
+        catch (OverflowException)
+        {
+            error = "Input start offset is beyond end of input";
+            return false;
+        }
+
+        long? requestedLength = null;
+        try
+        {
+            if (inputLengthBytes.HasValue)
+                requestedLength = inputLengthBytes.Value;
+            else if (inputLengthHunks.HasValue)
+                requestedLength = checked(inputLengthHunks.Value * hunkBytes);
+        }
+        catch (OverflowException)
+        {
+            error = "Input length is larger than available input from start offset";
+            return false;
+        }
+
+        if (fileLength == 0 && inputStart == 0 && !requestedLength.HasValue)
+        {
+            inputLength = 0;
+            return true;
+        }
+
+        if (inputStart < 0 || inputStart >= fileLength)
+        {
+            error = "Input start offset is beyond end of input";
+            return false;
+        }
+
+        var remaining = fileLength - inputStart;
+        if (requestedLength.HasValue)
+        {
+            if (requestedLength.Value < 0 || requestedLength.Value > remaining)
+            {
+                error = "Input length is larger than available input from start offset";
+                return false;
+            }
+
+            inputLength = requestedLength.Value;
+        }
+        else
+        {
+            inputLength = remaining;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -5440,9 +5762,11 @@ internal static partial class Program
         var hunkExplicitDvd = options.Contains("--hunksize") || options.Contains("-hs") ||
                               options.Contains("--hunk-size");
         ChdHeaderInfo? parentHdrDvd = null;
-        if (parentPath != null && File.Exists(parentPath))
-            if (Chd.ReadHeader(parentPath, out var phDvd) == ChdError.Chderrnone)
-                parentHdrDvd = phDvd;
+        if (
+            parentPath != null
+            && !TryReadParentHeader("createdvd", parentPath, out parentHdrDvd)
+        )
+            return false;
 
         if (parentHdrDvd != null && parentHdrDvd.UnitBytes != 2048)
         {
@@ -5491,80 +5815,111 @@ internal static partial class Program
         codecs ??= "lzma,zlib,huff,flac";
         unitBytes = 2048;
 
-        // chdman.cpp:2262 — (input_end - input_start) % 2048
-        {
-            var fiLen = new FileInfo(inputPath).Length;
-            long startB = 0;
-            if (inputStartBytes.HasValue)
-                startB = inputStartBytes.Value;
-            else if (inputStartHunk.HasValue)
-                startB = inputStartHunk.Value * hunkBytes;
-            var avail = fiLen > startB ? (ulong)(fiLen - startB) : 0UL;
-            ulong dataLen;
-            if (inputLengthBytes.HasValue)
-                dataLen = Math.Min(avail, (ulong)inputLengthBytes.Value);
-            else if (inputLengthHunks.HasValue)
-                dataLen = Math.Min(avail, (ulong)inputLengthHunks.Value * hunkBytes);
-            else
-                dataLen = avail;
-            if (dataLen % 2048 != 0)
-            {
-                Console.Error.WriteLine(
-                    $"Error: Data size {BigintString(dataLen)} is not divisible by sector size 2048");
-                log.UserError("Data size {Size} is not divisible by sector size 2048", dataLen);
-                return false;
-            }
-        }
-
+        // Open the source once and report unavailable media / unreadable input as a user error
+        // instead of a defect report (e.g. a removable drive that disappears after File.Exists).
+        FileStream input;
         try
         {
-            var codecTags = ChdCodecs.ParseCodecTags(codecs);
-            log.Information(
-                "Creating DVD CHD: {Input} -> {Output}  (hunk {Hunk}B, unit {Unit}B, codecs {Codecs}{Parent}{Tasks})",
-                Path.GetFileName(inputPath),
-                outputPath,
-                hunkBytes,
-                unitBytes,
-                string.Join(",", codecTags.Select(CodecTags.ToString)),
-                parentPath != null ? $", parent {Path.GetFileName(parentPath)}" : "",
-                taskCount.HasValue ? $", {taskCount} tasks" : ""
-            );
-
-            var logger = new EncodeProgressLogger(verbose);
-            // DVD metadata must ALWAYS be written — createdvd exists to stamp the 'DVD ' tag.
-            var encodeOptions = logger.Options;
-            if (taskCount.HasValue)
-                encodeOptions.TaskCount = taskCount;
-
-            if (parentPath != null)
-                encodeOptions.ParentPath = parentPath;
-
-            if (inputStartBytes.HasValue)
-                encodeOptions.InputStartBytes = inputStartBytes.Value;
-
-            if (inputLengthBytes.HasValue)
-                encodeOptions.InputLengthBytes = inputLengthBytes.Value;
-
-            encodeOptions.Metadata = [MetadataWriter.BuildDvdMetadata()];
-
-            ChdEncoder.EncodeRaw(
-                inputPath,
-                outputPath,
-                hunkBytes,
-                unitBytes,
-                codecTags,
-                encodeOptions
-            );
-            logger.LogSummary();
-            log.Information("  Created {Size:N0} bytes", new FileInfo(outputPath).Length);
-            VerifyResultChd(outputPath, parentPath);
-            return true;
+            input = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         }
-        catch (Exception ex)
-            when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            log.Warning("createdvd failed: {Message}", ex.Message);
+            log.UserError("createdvd failed: {Message}", ex.Message);
             return false;
+        }
+
+        using (input)
+        {
+            long resolvedStart;
+            long resolvedLength;
+
+            // chdman.cpp:2262 - (input_end - input_start) % 2048
+            {
+                if (
+                    !TryResolveInputSlice(
+                        input.Length,
+                        hunkBytes,
+                        inputStartBytes,
+                        inputStartHunk,
+                        inputLengthBytes,
+                        inputLengthHunks,
+                        out resolvedStart,
+                        out resolvedLength,
+                        out var sliceError
+                    )
+                )
+                {
+                    Console.Error.WriteLine($"Error: {sliceError}");
+                    log.UserError("{Message}", sliceError!);
+                    return false;
+                }
+
+                if (resolvedLength % 2048 != 0)
+                {
+                    Console.Error.WriteLine(
+                        $"Error: Data size {BigintString((ulong)resolvedLength)} is not divisible by sector size 2048");
+                    log.UserError(
+                        "Data size {Size} is not divisible by sector size 2048",
+                        (ulong)resolvedLength);
+                    return false;
+                }
+            }
+
+            try
+            {
+                var codecTags = ChdCodecs.ParseCodecTags(codecs);
+                log.Information(
+                    "Creating DVD CHD: {Input} -> {Output}  (hunk {Hunk}B, unit {Unit}B, codecs {Codecs}{Parent}{Tasks})",
+                    Path.GetFileName(inputPath),
+                    outputPath,
+                    hunkBytes,
+                    unitBytes,
+                    string.Join(",", codecTags.Select(CodecTags.ToString)),
+                    parentPath != null ? $", parent {Path.GetFileName(parentPath)}" : "",
+                    taskCount.HasValue ? $", {taskCount} tasks" : ""
+                );
+
+                var logger = new EncodeProgressLogger(verbose);
+                // DVD metadata must ALWAYS be written - createdvd exists to stamp the 'DVD ' tag.
+                var encodeOptions = logger.Options;
+                if (taskCount.HasValue)
+                    encodeOptions.TaskCount = taskCount;
+
+                if (parentPath != null)
+                    encodeOptions.ParentPath = parentPath;
+
+                if (inputStartBytes.HasValue || inputStartHunk.HasValue)
+                    encodeOptions.InputStartBytes = resolvedStart;
+
+                if (inputLengthBytes.HasValue || inputLengthHunks.HasValue)
+                    encodeOptions.InputLengthBytes = resolvedLength;
+
+                encodeOptions.Metadata = [MetadataWriter.BuildDvdMetadata()];
+
+                ChdEncoder.EncodeRaw(
+                    input,
+                    outputPath,
+                    hunkBytes,
+                    unitBytes,
+                    codecTags,
+                    encodeOptions
+                );
+                logger.LogSummary();
+                log.Information("  Created {Size:N0} bytes", new FileInfo(outputPath).Length);
+                VerifyResultChd(outputPath, parentPath);
+                return true;
+            }
+            catch (Exception ex) when (ex is InvalidDataException or FileNotFoundException or ArgumentException)
+            {
+                log.UserError("createdvd failed: {Message}", ex.Message);
+                return false;
+            }
+            catch (Exception ex)
+                when (ex is IOException or UnauthorizedAccessException)
+            {
+                log.Warning("createdvd failed: {Message}", ex.Message);
+                return false;
+            }
         }
     }
 
@@ -5740,15 +6095,27 @@ internal static partial class Program
             {
                 // chdman extractraw prefers bytes if both set, but we have already rejected the both case above,
                 // so keep original precedence logic for single value.
-                var readStart = startHunk.HasValue ? (ulong)startHunk.Value * chd.HunkBytes : 0;
+                ulong readStart;
                 if (startByte.HasValue)
+                {
                     readStart = (ulong)startByte.Value;
+                }
+                else if (startHunk.HasValue)
+                {
+                    var startHunkValue = (ulong)startHunk.Value;
+                    if (chd.HunkBytes == 0 || startHunkValue > chd.TotalBytes / chd.HunkBytes)
+                    {
+                        Console.Error.WriteLine("Error: Input start offset is beyond end of input");
+                        log.UserError("Input start offset is beyond end of input");
+                        return false;
+                    }
 
-                var readLength = lengthHunks.HasValue
-                    ? (ulong)lengthHunks.Value * chd.HunkBytes
-                    : chd.TotalBytes - readStart;
-                if (lengthBytes.HasValue)
-                    readLength = (ulong)lengthBytes.Value;
+                    readStart = startHunkValue * chd.HunkBytes;
+                }
+                else
+                {
+                    readStart = 0;
+                }
 
                 if (readStart >= chd.TotalBytes)
                 {
@@ -5757,7 +6124,34 @@ internal static partial class Program
                     return false;
                 }
 
-                if (readStart + readLength > chd.TotalBytes)
+                ulong readLength;
+                if (lengthBytes.HasValue)
+                {
+                    readLength = (ulong)lengthBytes.Value;
+                }
+                else if (lengthHunks.HasValue)
+                {
+                    var lengthHunksValue = (ulong)lengthHunks.Value;
+                    if (
+                        chd.HunkBytes == 0
+                        || lengthHunksValue > (chd.TotalBytes - readStart) / chd.HunkBytes
+                    )
+                    {
+                        Console.Error.WriteLine(
+                            "Error: Input length is larger than available input from start offset");
+                        log.UserError(
+                            "Input length is larger than available input from start offset");
+                        return false;
+                    }
+
+                    readLength = lengthHunksValue * chd.HunkBytes;
+                }
+                else
+                {
+                    readLength = chd.TotalBytes - readStart;
+                }
+
+                if (readLength > chd.TotalBytes - readStart)
                 {
                     Console.Error.WriteLine("Error: Input length is larger than available input from start offset");
                     log.UserError("Input length is larger than available input from start offset");
@@ -5775,47 +6169,53 @@ internal static partial class Program
                 var tempPath = outputPath + ".tmp";
                 try
                 {
-                    using var fs = new FileStream(
+                    using (var fs = new FileStream(
                         tempPath,
                         FileMode.Create,
                         FileAccess.Write,
                         FileShare.None,
                         1024 * 1024
-                    );
-                    var buf = new byte[chd.HunkBytes];
-                    var remaining = readLength;
-                    var offset = readStart;
-                    while (remaining > 0)
+                    ))
                     {
-                        var chunk = (int)Math.Min((ulong)buf.Length, remaining);
-                        err = chd.Read(offset, buf, 0, chunk);
-                        if (err != ChdError.Chderrnone)
+                        var buf = new byte[chd.HunkBytes];
+                        var remaining = readLength;
+                        var offset = readStart;
+                        while (remaining > 0)
                         {
-                            log.Warning("  Read(offset={Offset}) => {Error}", offset, err);
-                            return false;
-                        }
+                            var chunk = (int)Math.Min((ulong)buf.Length, remaining);
+                            err = chd.Read(offset, buf, 0, chunk);
+                            if (err != ChdError.Chderrnone)
+                            {
+                                log.Warning("  Read(offset={Offset}) => {Error}", offset, err);
+                                return false;
+                            }
 
-                        fs.Write(buf, 0, chunk);
-                        offset += (ulong)chunk;
-                        remaining -= (ulong)chunk;
+                            fs.Write(buf, 0, chunk);
+                            offset += (ulong)chunk;
+                            remaining -= (ulong)chunk;
+                        }
                     }
+
+                    File.Move(tempPath, outputPath, true);
                 }
                 catch (Exception ex)
                 {
+                    Log.Logger.Debug(ex, "Extract staging failed for {Output}", outputPath);
+                    throw;
+                }
+                finally
+                {
                     try
                     {
-                        File.Delete(tempPath);
+                        if (File.Exists(tempPath))
+                            File.Delete(tempPath);
                     }
                     catch (Exception cleanupEx)
                     {
                         Log.Logger.Debug(cleanupEx, "Best-effort temp cleanup failed for {Path}", tempPath);
                     }
-
-                    Log.Logger.Debug(ex, "Extract staging failed for {Output}", outputPath);
-                    throw;
                 }
 
-                File.Move(tempPath, outputPath, true);
                 log.Information("  Extracted {Size:N0} bytes", readLength);
                 return true;
             }
@@ -5835,6 +6235,13 @@ internal static partial class Program
         if (!File.Exists(inputPath))
         {
             log.UserError("extractcd: input file not found: {Path}", inputPath);
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(outputPath))
+        {
+            Console.Error.WriteLine("Error: Required parameters missing");
+            log.UserError("extractcd requires --input <file> --output <file>");
             return false;
         }
 
@@ -6408,7 +6815,12 @@ internal static partial class Program
             }
         }
         catch (Exception ex)
-            when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            when (ex
+                      is IOException
+                          or UnauthorizedAccessException
+                          or InvalidDataException
+                          or ArgumentException
+                 )
         {
             log.Warning("extractcd failed: {Message}", ex.Message);
             return false;

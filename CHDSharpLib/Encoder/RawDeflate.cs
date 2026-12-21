@@ -32,13 +32,23 @@ public static class RawDeflate
                 $"zlib DeflateInit failed with status {initStatus}"
             );
 
-        int status;
-        do
+        try
         {
-            status = zlib.Deflate(ref zs, ZFinish);
-        } while (status == ZOk);
+            int status;
+            do
+            {
+                status = zlib.Deflate(ref zs, ZFinish);
+            } while (status == ZOk);
 
-        _ = zlib.DeflateEnd(ref zs);
+            if (status != ZStreamEnd)
+                throw new InvalidOperationException(
+                    $"zlib Deflate failed with status {status}"
+                );
+        }
+        finally
+        {
+            _ = zlib.DeflateEnd(ref zs);
+        }
 
         var result = output.AsSpan(0, (int)zs.TotalOut).ToArray();
 

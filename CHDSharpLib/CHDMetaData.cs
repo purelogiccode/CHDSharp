@@ -36,12 +36,16 @@ internal static class ChdMetaData
     /// <summary>Reads all metadata entries and validates the combined SHA-1 hash stored in the header (V4/V5).</summary>
     /// <param name="file">The stream containing the CHD file.</param>
     /// <param name="chd">The parsed CHD header with metadata offset and hash fields.</param>
+    /// <param name="version">The CHD format version (combined SHA-1 validation applies to V4/V5).</param>
     /// <returns>
     ///     <see cref="ChdError.Chderrnone" /> on success; <see cref="ChdError.Chderrinvalidmetadata" /> if the combined
     ///     hash does not match; otherwise a read/parse error code.
     /// </returns>
-    internal static ChdError ReadMetaData(Stream file, ChdHeader chd)
+    internal static ChdError ReadMetaData(Stream file, ChdHeader chd, uint version)
     {
+        if (version < 4)
+            return ChdError.Chderrnone;
+
         if (
             chd.Rawsha1 is not { Length: 20 }
             || chd.Sha1 is not { Length: 20 }
@@ -142,55 +146,69 @@ internal static class ChdMetaData
     )
     {
         entries = [];
+        var fileLength = file.Length;
         using var br = new BinaryReader(file, Encoding.UTF8, true);
 
-        var currentOffset = chd.Metaoffset;
-        var visitedOffsets = new HashSet<ulong>();
-        while (currentOffset != 0)
+        try
         {
-            if (!visitedOffsets.Add(currentOffset))
-                break;
+            var currentOffset = chd.Metaoffset;
+            var visitedOffsets = new HashSet<ulong>();
+            while (currentOffset != 0)
+            {
+                if (!visitedOffsets.Add(currentOffset))
+                    break;
 
-            file.Seek((long)currentOffset, SeekOrigin.Begin);
-            var metaTag = br.ReadUInt32Be();
-            var metaLength = br.ReadUInt32Be();
-            var metaNext = br.ReadUInt64Be();
-            var metaFlags = metaLength >> 24;
-            metaLength &= 0x00ffffff;
+                if (currentOffset > long.MaxValue || (long)currentOffset >= fileLength)
+                    return ChdError.Chderrinvaliddata;
 
-            if (metaLength > MaxMetadataEntryBytes)
-                return ChdError.Chderrinvaliddata;
+                file.Seek((long)currentOffset, SeekOrigin.Begin);
+                var metaTag = br.ReadUInt32Be();
+                var metaLength = br.ReadUInt32Be();
+                var metaNext = br.ReadUInt64Be();
+                var metaFlags = metaLength >> 24;
+                metaLength &= 0x00ffffff;
 
-            var metaData = new byte[metaLength];
-            file.ReadExactly(metaData, 0, metaData.Length);
+                if (metaLength > MaxMetadataEntryBytes)
+                    return ChdError.Chderrinvaliddata;
 
-            var tag =
-                $"{(char)((metaTag >> 24) & 0xFF)}{(char)((metaTag >> 16) & 0xFF)}{(char)((metaTag >> 8) & 0xFF)}{(char)((metaTag >> 0) & 0xFF)}";
+                if (metaLength > fileLength - (long)currentOffset - 16)
+                    return ChdError.Chderrinvaliddata;
 
-            LogMetaTag(Log, tag, metaLength, null);
-            if (Util.IsAscii(metaData))
-                LogMetaDataText(Log, Encoding.ASCII.GetString(metaData), null);
-            else
-                LogMetaDataBinary(Log, metaData.Length, null);
+                var metaData = new byte[metaLength];
+                file.ReadExactly(metaData, 0, metaData.Length);
 
-            byte[]? hash = null;
-            if (collectHashes && (metaFlags & ChdMdflagsChecksum) != 0)
-                hash = metadata_hash(metaTag, metaData);
+                var tag =
+                    $"{(char)((metaTag >> 24) & 0xFF)}{(char)((metaTag >> 16) & 0xFF)}{(char)((metaTag >> 8) & 0xFF)}{(char)((metaTag >> 0) & 0xFF)}";
 
-            entries.Add(
-                new InternalEntry
-                {
-                    Tag = tag,
-                    Data = metaData,
-                    Hash = hash,
-                    Flags = (byte)metaFlags
-                }
-            );
+                LogMetaTag(Log, tag, metaLength, null);
+                if (Util.IsAscii(metaData))
+                    LogMetaDataText(Log, Encoding.ASCII.GetString(metaData), null);
+                else
+                    LogMetaDataBinary(Log, metaData.Length, null);
 
-            currentOffset = metaNext;
+                byte[]? hash = null;
+                if (collectHashes && (metaFlags & ChdMdflagsChecksum) != 0)
+                    hash = metadata_hash(metaTag, metaData);
+
+                entries.Add(
+                    new InternalEntry
+                    {
+                        Tag = tag,
+                        Data = metaData,
+                        Hash = hash,
+                        Flags = (byte)metaFlags
+                    }
+                );
+
+                currentOffset = metaNext;
+            }
+
+            return ChdError.Chderrnone;
         }
-
-        return ChdError.Chderrnone;
+        catch (Exception ex) when (ex is IOException or EndOfStreamException or ArgumentException)
+        {
+            return ChdError.Chderrreaderror;
+        }
     }
 
     private static byte[] metadata_hash(uint metaTag, byte[] metaData)

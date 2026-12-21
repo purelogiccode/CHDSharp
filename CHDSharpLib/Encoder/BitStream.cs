@@ -117,7 +117,10 @@ internal class BitStreamOut
     public byte[] ToArray()
     {
         var result = new byte[ByteLength];
-        Array.Copy(_buffer, _baseOffset, result, 0, ByteLength);
+        var available = _fixedLimit.HasValue
+            ? Math.Min(ByteLength, _fixedLimit.Value)
+            : ByteLength;
+        Array.Copy(_buffer, _baseOffset, result, 0, Math.Min(available, _buffer.Length - _baseOffset));
         return result;
     }
 

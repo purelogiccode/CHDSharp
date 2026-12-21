@@ -37,8 +37,9 @@ public static class GdiParser
                 out var numTracks
             )
             || numTracks <= 0
+            || numTracks > CdConstants.MaxTracks
         )
-            throw new InvalidDataException("GDI header specifies no tracks");
+            throw new InvalidDataException("GDI header specifies an invalid track count");
 
         var toc = new CdToc { Flags = CdTocFlags.GdRom };
         var tracks = new CdTrack?[numTracks];
@@ -73,9 +74,30 @@ public static class GdiParser
             if (tracks[trknum] != null)
                 throw new InvalidDataException($"Track {trackNumber} defined multiple times");
 
-            var physframeofs = int.Parse(tokens[1], CultureInfo.InvariantCulture);
-            var trktype = int.Parse(tokens[2], CultureInfo.InvariantCulture);
-            var trksize = int.Parse(tokens[3], CultureInfo.InvariantCulture);
+            if (
+                !int.TryParse(
+                    tokens[1],
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out var physframeofs
+                )
+                || physframeofs < 0
+                || !int.TryParse(
+                    tokens[2],
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out var trktype
+                )
+                || !int.TryParse(
+                    tokens[3],
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out var trksize
+                )
+                || trksize <= 0
+            )
+                throw new InvalidDataException($"Malformed GDI track entry: {lines[lineIndex]}");
+
             var fileName = CdImageParser.ResolveFileName(gdiPath, tokens[4]);
             // tokens[5] = offset parameter, unused (matching MAME)
 
@@ -129,6 +151,11 @@ public static class GdiParser
             if (trknum != 0 && tracks[trknum - 1] is { } previous)
             {
                 var dif = physframeofs - (previous.Frames + previous.PhysicalFrameOffset);
+                if (dif < 0)
+                    throw new InvalidDataException(
+                        $"GDI track {trackNumber} LBA {physframeofs} precedes the end of track {previous.Number}"
+                    );
+
                 previous.Frames += dif;
                 previous.PadFrames = dif;
                 tracks[trknum - 1] = previous;
