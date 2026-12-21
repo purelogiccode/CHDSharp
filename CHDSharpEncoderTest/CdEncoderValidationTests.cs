@@ -59,4 +59,32 @@ public class CdEncoderValidationTests : IDisposable
         Assert.Contains("Couldn't find bin file", ex.Message, StringComparison.Ordinal);
         Assert.False(File.Exists(chdPath));
     }
+
+    [Fact]
+    public void EncodeRaw_EmptyStream_ThrowsAndLeavesNoOutput()
+    {
+        var chdPath = Path.Combine(_dir, "empty.chd");
+
+        var ex = Assert.Throws<InvalidDataException>(() =>
+            ChdEncoder.EncodeRaw(new MemoryStream(), chdPath, 4096, 2048)
+        );
+
+        Assert.Contains("Input image contains no data", ex.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(chdPath));
+    }
+
+    [Fact]
+    public void EncodeRaw_EmptyFile_ThrowsAndLeavesNoOutput()
+    {
+        var sourcePath = Path.Combine(_dir, "empty.iso");
+        var chdPath = Path.Combine(_dir, "empty.iso.chd");
+        File.WriteAllBytes(sourcePath, []);
+
+        var ex = Assert.Throws<InvalidDataException>(() =>
+            ChdEncoder.EncodeRaw(sourcePath, chdPath, 4096, 2048)
+        );
+
+        Assert.Contains("Input image contains no data", ex.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(chdPath));
+    }
 }

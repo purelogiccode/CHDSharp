@@ -432,6 +432,25 @@ public class CueParserTests : IDisposable
         Assert.Throws<InvalidDataException>(() => Parse());
     }
 
+    [Fact]
+    public void ParseCue_TrackWithoutFile_ThrowsInvalidData()
+    {
+        WriteCue(
+            """
+            TRACK 01 MODE1/2352
+              INDEX 01 00:00:00
+            """
+        );
+
+        var ex = Assert.Throws<InvalidDataException>(() => Parse());
+
+        Assert.Contains(
+            "TRACK command without a preceding FILE",
+            ex.Message,
+            StringComparison.Ordinal
+        );
+    }
+
     // ----- helpers -----
 
     private CdToc Parse()

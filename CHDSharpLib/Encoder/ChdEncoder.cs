@@ -109,6 +109,11 @@ public static class ChdEncoder
         if (options?.LogicalLengthBytes is { } logicalOverride && logicalOverride >= 0)
             logicalBytes = (ulong)logicalOverride;
 
+        if (logicalBytes == 0)
+            throw new InvalidDataException(
+                "Input image contains no data (0 bytes); the source file is empty or the input slice is empty."
+            );
+
         // User-supplied metadata entries plus optional automatic classification
         // ('DVD ' for ISO-9660 images, synthesized 'GDDD' hard-disk geometry otherwise).
         var metadataEntries = new List<MetadataEntry>();
@@ -1636,7 +1641,7 @@ public static class ChdEncoder
 
         var hunkCount = (uint)((logicalBytes + hunkBytes - 1) / hunkBytes);
         if (hunkCount == 0)
-            hunkCount = 1;
+            throw new InvalidDataException("Input image contains no data (0 bytes).");
 
         var entries = new MapEntry[hunkCount];
         using var sha1 = new Sha1();
@@ -1740,7 +1745,7 @@ public static class ChdEncoder
     {
         var hunkCount = (uint)((logicalBytes + hunkBytes - 1) / hunkBytes);
         if (hunkCount == 0)
-            hunkCount = 1;
+            throw new InvalidDataException("Input image contains no data (0 bytes).");
 
         // chdman parity: the compressed hunk data (not the SHA-1) keeps the stale work-buffer
         // tail in a partial final hunk; replicate it for the uncompressed store as well

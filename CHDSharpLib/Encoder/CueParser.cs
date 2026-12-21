@@ -188,6 +188,10 @@ public static class CueParser
                 {
                     if (tokens.Count < 3)
                         throw new InvalidDataException($"Malformed TRACK command: {rawLine}");
+                    if (lastFile.Length == 0)
+                        throw new InvalidDataException(
+                            $"TRACK command without a preceding FILE command: {rawLine}"
+                        );
                     if (
                         !int.TryParse(
                             tokens[1],

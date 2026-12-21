@@ -18,7 +18,7 @@
         <RepositoryType>git</RepositoryType>
         <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
         <PackageLicenseExpression></PackageLicenseExpression>
-        <PackageReleaseNotes>v1.7.7: CD empty-image validation. CueParser now treats a zero-length track file as missing (matching chdman's "couldn't find bin file" rejection), and EncodeCd rejects descriptors whose track files are empty or shorter than one CD sector instead of writing a logical-size-0 CHD with an unreadable map. Adds CueParser and EncodeCd regression tests. 4,232 library tests + 463 encoder tests per TFM across net8.0/net9.0/net10.0/net11.0 (18,780 total), full battle harness and jb inspectcode 0 findings. Pure C# - zero native dependencies. Targets net8.0/net9.0/net10.0/net11.0.</PackageReleaseNotes>
+        <PackageReleaseNotes>v1.7.8: Raw-image and CUE validation. EncodeRaw rejects empty (0-byte) inputs with InvalidDataException instead of writing a logical-size-0 CHD with an unreadable map, and CueParser rejects a TRACK command before any FILE line with a clear error instead of an empty-path ArgumentException. Adds CueParser and EncodeRaw regression tests. 4,232 library tests + 466 encoder tests per TFM across net8.0/net9.0/net10.0/net11.0 (18,792 total), full battle harness and jb inspectcode 0 findings. Pure C# - zero native dependencies. Targets net8.0/net9.0/net10.0/net11.0.</PackageReleaseNotes>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <WarningsAsErrors>$(WarningsAsErrors);CS1591</WarningsAsErrors>
     </PropertyGroup>

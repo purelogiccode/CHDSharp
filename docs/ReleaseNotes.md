@@ -1,5 +1,48 @@
 # CHDSharp Release Notes
 
+## CHDSharp v1.7.8
+
+Raw-image and CUE validation release on top of v1.7.7. Rejects empty raw/DVD/HDD inputs and
+CUE sheets whose TRACK command precedes every FILE command instead of writing a
+logical-size-0 CHD with an unreadable map or throwing an empty-path `ArgumentException`. No
+public API signatures or normal encoder outputs changed.
+
+**Released:** 2026-12-21 - [NuGet](https://www.nuget.org/packages/CHDSharp/1.7.8) -
+[NuGet CLI](https://www.nuget.org/packages/CHDSharp.Cli/1.7.8) -
+[CLI bundles](https://github.com/purelogiccode/CHDSharp/releases/tag/v1.7.8)
+
+### Empty raw images are rejected
+
+An empty (0-byte) raw/DVD/HDD source previously produced a one-entry compressed map for a
+logical size of zero. The decoder computes zero hunks, so the CRC check rejected the map
+(`Header/map read failed: Chderrdecompressionerror`) and the encoder fell back to an
+uncompressed CHD that failed verification as an empty image.
+
+- `ChdEncoder.EncodeRaw` rejects a zero-length input slice with an `InvalidDataException`
+  (`Input image contains no data (0 bytes)`) before any output file is created.
+- `EncodeCore` and `EncodeUncompressed` no longer force a zero-hunk image to one hunk.
+
+### CUE TRACK order is validated
+
+A CUE sheet with a `TRACK` line before any `FILE` line previously reached length resolution
+with an empty file name and threw `ArgumentException: The path is empty. (Parameter 'path')`
+from `FileInfo`.
+
+- `CueParser` rejects a TRACK command with no preceding FILE command with a clear
+  `InvalidDataException` naming the offending line.
+
+### Tests and verification
+
+- Added `CueParserTests.ParseCue_TrackWithoutFile_ThrowsInvalidData` and
+  `CdEncoderValidationTests.EncodeRaw_EmptyStream_ThrowsAndLeavesNoOutput` /
+  `EncodeRaw_EmptyFile_ThrowsAndLeavesNoOutput`.
+- `dotnet build -c Release`: 0 warnings, 0 errors.
+- `jb inspectcode CSharp_CHDSharp.sln --severity=WARNING`: 0 findings.
+- Library tests: 4,232 passed and encoder tests: 466 passed on `net8.0`, `net9.0`, `net10.0`
+  and `net11.0` (18,792 total).
+- Full battle harness: 3,174/3,174 checks against `chdman` 0.289, byte-identical output.
+- No public API signatures changed and normal encoder output is byte-identical.
+
 ## CHDSharp v1.7.7
 
 CD descriptor validation release on top of v1.7.6. Rejects missing, empty or sub-sector track
