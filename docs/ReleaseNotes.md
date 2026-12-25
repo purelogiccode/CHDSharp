@@ -1,5 +1,44 @@
 # CHDSharp Release Notes
 
+## CHDSharp v1.7.10
+
+Pooled zlib deflate-state cleanup release on top of v1.7.9. Makes `DeflateState` buffer release
+idempotent so a reused state cannot return the same pooled arrays twice, clears the stream state
+on initialization failure, and updates the build-time analyzer dependency. No public API
+signatures or normal encoder outputs changed.
+
+**Released:** 2026-12-25 - [NuGet](https://www.nuget.org/packages/CHDSharp/1.7.10) -
+[NuGet CLI](https://www.nuget.org/packages/CHDSharp.Cli/1.7.10) -
+[CLI bundles](https://github.com/purelogiccode/CHDSharp/releases/tag/v1.7.10)
+
+### Pooled deflate buffers are released safely
+
+`DeflateEnd` returned the rented `window`, `prev`, `head` and `pending_buf` arrays to
+`ArrayPool<T>.Shared` without clearing the references on the pooled `DeflateState`. If a later
+`DeflateInit` reusing that state failed partway through allocation, its cleanup path returned
+the same arrays a second time, corrupting the shared pool; the error path also left
+`strm.DeflateState` pointing at a state already returned to the object pool.
+
+- `Deflater.ReturnBuffers` centralizes returning the four rented buffers and nulls each
+  reference, making the release idempotent for `DeflateEnd` and the `DeflateInit` error path.
+- The `DeflateInit` error path now clears `strm.DeflateState` after returning the state.
+- Added `RawDeflateTests.ReturnBuffers_ClearsRentedBuffersAndIsIdempotent`; `VendoredZLib`
+  exposes its internals to `CHDSharpEncoderTest` for the regression test.
+
+### Build and dependencies
+
+- Bumped the build-time `Meziantou.Analyzer` package from 3.0.357 to 3.0.362 across every
+  project and vendored library.
+
+### Tests and verification
+
+- `dotnet build -c Release -warnaserror`: 0 warnings, 0 errors.
+- `jb inspectcode CSharp_CHDSharp.sln --severity=WARNING`: 0 findings.
+- Library tests: 4,250 passed and encoder tests: 467 passed on `net8.0`, `net9.0`, `net10.0`
+  and `net11.0` (18,868 total).
+- Full battle harness: 3,174/3,174 checks against `chdman` 0.289, byte-identical output.
+- No public API signatures changed and normal encoder output is byte-identical.
+
 ## CHDSharp v1.7.9
 
 Input-validation, CLI error-handling and deep robustness review release on top of v1.7.8. Fixes

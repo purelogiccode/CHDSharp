@@ -168,8 +168,8 @@ matches `Directory.Build.props`.
 6. **Tag and push**:
 
    ```bash
-   git tag -a v1.7.9 -m "CHDSharp v1.7.9"
-   git push origin main v1.7.9
+   git tag -a v1.7.10 -m "CHDSharp v1.7.10"
+   git push origin main v1.7.10
    ```
 
    `release.yml` verifies the tag against `Directory.Build.props` and requires the `ci.yml` gate
@@ -182,7 +182,7 @@ matches `Directory.Build.props`.
 7. **Verify the release**:
 
    ```bash
-   gh release view v1.7.9
+   gh release view v1.7.10
    gh run list --workflow=release.yml --limit 1
    (Invoke-RestMethod https://api.nuget.org/v3-flatcontainer/chdsharp/index.json).versions
    (Invoke-RestMethod https://api.nuget.org/v3-flatcontainer/chdsharp.cli/index.json).versions
@@ -194,9 +194,9 @@ matches `Directory.Build.props`.
 8. **Submit the winget update** (after the Windows bundles exist):
 
    ```powershell
-   ./scripts/update-winget-manifests.ps1 -Version 1.7.9
-   winget validate --manifest ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.9
-   wingetcreate submit --prtitle "New package: PureLogicCode.CHDSharp version 1.7.9" --token $env:GH_TOKEN ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.9
+   ./scripts/update-winget-manifests.ps1 -Version 1.7.10
+   winget validate --manifest ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.10
+   wingetcreate submit --prtitle "New package: PureLogicCode.CHDSharp version 1.7.10" --token $env:GH_TOKEN ./packaging/winget/manifests/p/PureLogicCode/CHDSharp/1.7.10
    ```
 
    The generated manifest set lives under `packaging/winget/manifests/p/PureLogicCode/CHDSharp/`

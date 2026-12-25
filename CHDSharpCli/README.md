@@ -21,7 +21,7 @@ The binary is named `CHDSharp` (e.g. `CHDSharp.exe` on Windows); the .NET tool c
 
 > **Companion GUI:** [CHDStudio](https://github.com/purelogiccode/CHDStudio) - cross-platform desktop app for converting, extracting, verifying and exploring CHD images, acting as the GUI companion to CHDSharp.
 
-> **v1.7.9** - CLI input-error handling and deep robustness review: empty/missing inputs, invalid slices and unreadable source media now fail cleanly as user errors, `createraw`/`createdvd` honour all slice options and parent defaults, `dumpmeta`/`addmeta`/`hash`/`batch`/`extractraw`/`extractcd` edge cases are hardened, and the reader/encoder received broad crash, bounds, metadata and FLAC/NRG/GDI/CUE fixes. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
+> **v1.7.10** - Pooled zlib deflate-state cleanup: `DeflateState` buffers are returned through one idempotent helper that clears every reference, preventing a reused state from returning the same pooled arrays twice and clearing `strm.DeflateState` on initialization failure. Bundles remain `.zip` on Windows, `.tar.gz` on Linux and `.dmg` on macOS, and require the .NET 11 runtime; the library targets `net8.0` / `net9.0` / `net10.0` / `net11.0`.
 
 ---
 
