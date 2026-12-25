@@ -16,18 +16,42 @@ internal static partial class Deflater
         var s = strm.DeflateState;
         var status = s.Status;
 
-        if (s.Window != null)
-            ArrayPool<byte>.Shared.Return(s.Window);
-        if (s.Prev != null)
-            ArrayPool<ushort>.Shared.Return(s.Prev);
-        if (s.Head != null)
-            ArrayPool<ushort>.Shared.Return(s.Head);
-        if (s.PendingBuf != null)
-            ArrayPool<byte>.Shared.Return(s.PendingBuf);
-
+        ReturnBuffers(s);
         SObjectPool.Return(s);
         strm.DeflateState = null;
 
         return status == BusyState ? ZDataError : ZOk;
+    }
+
+    /// <summary>
+    ///     Returns the pooled buffers owned by <paramref name="s" /> and clears the references so a
+    ///     later initialization cannot return the same arrays twice.
+    /// </summary>
+    /// <param name="s">The state whose rented buffers are released.</param>
+    internal static void ReturnBuffers(DeflateState s)
+    {
+        if (s.Window != null)
+        {
+            ArrayPool<byte>.Shared.Return(s.Window);
+            s.Window = null;
+        }
+
+        if (s.Prev != null)
+        {
+            ArrayPool<ushort>.Shared.Return(s.Prev);
+            s.Prev = null;
+        }
+
+        if (s.Head != null)
+        {
+            ArrayPool<ushort>.Shared.Return(s.Head);
+            s.Head = null;
+        }
+
+        if (s.PendingBuf != null)
+        {
+            ArrayPool<byte>.Shared.Return(s.PendingBuf);
+            s.PendingBuf = null;
+        }
     }
 }

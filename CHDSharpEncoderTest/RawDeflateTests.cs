@@ -1,4 +1,5 @@
 using CHDSharp.Encoder;
+using VendoredZLib.Deflate;
 
 namespace CHDSharpEncoderTest;
 
@@ -117,5 +118,31 @@ public class RawDeflateTests
             Assert.NotNull(compressed);
             Assert.Equal(data, RawDeflate.Decompress(compressed, data.Length));
         }
+    }
+
+    [Fact]
+    public void ReturnBuffers_ClearsRentedBuffersAndIsIdempotent()
+    {
+        var state = new DeflateState
+        {
+            Window = new byte[32],
+            Prev = new ushort[16],
+            Head = new ushort[16],
+            PendingBuf = new byte[32]
+        };
+
+        Deflater.ReturnBuffers(state);
+
+        Assert.Null(state.Window);
+        Assert.Null(state.Prev);
+        Assert.Null(state.Head);
+        Assert.Null(state.PendingBuf);
+
+        Deflater.ReturnBuffers(state);
+
+        Assert.Null(state.Window);
+        Assert.Null(state.Prev);
+        Assert.Null(state.Head);
+        Assert.Null(state.PendingBuf);
     }
 }

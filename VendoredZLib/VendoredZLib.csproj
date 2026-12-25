@@ -8,6 +8,7 @@
     </PropertyGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="CHDSharpLib" />
+        <InternalsVisibleTo Include="CHDSharpEncoderTest" />
     </ItemGroup>
     <ItemGroup></ItemGroup>
     <ItemGroup>

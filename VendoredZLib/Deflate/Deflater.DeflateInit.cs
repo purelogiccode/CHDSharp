@@ -119,16 +119,9 @@ internal static partial class Deflater
         {
             if (s != null)
             {
-                if (s.Window != null)
-                    ArrayPool<byte>.Shared.Return(s.Window);
-                if (s.Prev != null)
-                    ArrayPool<ushort>.Shared.Return(s.Prev);
-                if (s.Head != null)
-                    ArrayPool<ushort>.Shared.Return(s.Head);
-                if (s.PendingBuf != null)
-                    ArrayPool<byte>.Shared.Return(s.PendingBuf);
-
+                ReturnBuffers(s);
                 SObjectPool.Return(s);
+                strm.DeflateState = null;
             }
 
             throw;
